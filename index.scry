@@ -1,23 +1,15 @@
 """Scryr manifest for the Northwind Commerce sample."""
 
-from scryr.delivery import (
-    ActionsBuildSource,
-    DeliveryTask,
-    DeliveryTasks,
-    DeliveryVerificationTask,
-    GitHubDelivery,
-    GitHubReleaseSource,
-    GitHubRepository,
-)
-
 from scryr import (
     Classification,
+    Collection,
     CredentialRef,
     DeploymentTarget,
     Diagram,
     Forge,
     ForgeTask,
     ForgeTool,
+    JUnitVerification,
     Link,
     Manifest,
     PostHogSource,
@@ -26,18 +18,18 @@ from scryr import (
     WebFramework,
     parse_version,
 )
+from scryr.delivery import (
+    ActionsBuildSource,
+    GitHubDelivery,
+    GitHubRepository,
+)
 
 _REPO_URL = Url("https://github.com/scryr-app/ex-northwind-commerce")
 _LOCAL_DEPLOYMENTS = [DeploymentTarget.unknown, DeploymentTarget.terraform]
-_DELIVERY = GitHubDelivery(
-    repository=GitHubRepository(owner="scryr-app", name="ex-northwind-commerce"),
-    builds=ActionsBuildSource(workflow=".github/workflows/ci.yml"),
-    releases=GitHubReleaseSource(include_drafts=False, include_prereleases=False),
-    tasks=DeliveryTasks(
-        collect=DeliveryTask(limit=20, verify_attestations=False),
-        verify=DeliveryVerificationTask(limit=20),
-    ),
-)
+_APP_DEPLOYMENTS = [DeploymentTarget.render, *_LOCAL_DEPLOYMENTS]
+_GITHUB_REPOSITORY = GitHubRepository(owner="scryr-app", name="ex-northwind-commerce")
+_CI_WORKFLOW = ".github/workflows/ci.yml"
+
 
 northwind_forge = Forge(
     name="Northwind Commerce Service",
@@ -60,13 +52,16 @@ northwind_forge = Forge(
             run="docker compose up --build",
         ),
         "test:api": ForgeTask(
-            description="Run the FastAPI test suite",
-            run="uv run pytest",
+            description="Run the FastAPI test suite and write a JUnit report",
+            run="uv run --extra dev pytest --junitxml=test-results/junit.xml",
             dir="api",
         ),
         "test:web": ForgeTask(
-            description="Run the frontend test suite",
-            run="npm test",
+            description="Run the frontend test suite and write a JUnit report",
+            run=(
+                "npm test -- --run --reporter=default --reporter=junit "
+                "--outputFile.junit=test-results/junit.xml"
+            ),
             dir="web",
         ),
         "smoke": ForgeTask(
@@ -131,14 +126,24 @@ northwind_api = Manifest(
     description="FastAPI service that exposes product catalog, order, risk-control, and checkout workflows for the storefront.",
     languages=[ProgrammingLanguage.python],
     frameworks=[WebFramework.fastapi],
-    deployments=_LOCAL_DEPLOYMENTS,
+    deployments=_APP_DEPLOYMENTS,
     owners="Commerce",
     docs=["api/src/northwind_api/main.py", "docs/architecture.md", "docs/runbook.md"],
     links=[
         Link(site_name="Source", http_url=_REPO_URL),
         Link(site_name="Grafana", http_url=Url(_GRAFANA_DASHBOARD)),
     ],
-    delivery=_DELIVERY,
+    delivery=GitHubDelivery(
+        repository=_GITHUB_REPOSITORY,
+        builds=ActionsBuildSource(
+            workflow=_CI_WORKFLOW, artifact_names=["api-test-results"]
+        ),
+    ),
+    verification=JUnitVerification(report_path="api/test-results/junit.xml"),
+    collections=[
+        Collection(name="northwind-api-delivery"),
+        Collection(name="northwind-api-tests", provider="junit"),
+    ],
 )
 
 northwind_web = Manifest(
@@ -151,11 +156,21 @@ northwind_web = Manifest(
     connections=[northwind_api],
     description="React/Vite B2B storefront for browsing Northwind products, building carts, and checking out through the API.",
     languages=[ProgrammingLanguage.typescript],
-    deployments=_LOCAL_DEPLOYMENTS,
+    deployments=_APP_DEPLOYMENTS,
     owners="Commerce",
     docs=["web/src/App.tsx", "web/src/api.ts", "README.md"],
     links=[Link(site_name="Source", http_url=_REPO_URL)],
-    delivery=_DELIVERY,
+    delivery=GitHubDelivery(
+        repository=_GITHUB_REPOSITORY,
+        builds=ActionsBuildSource(
+            workflow=_CI_WORKFLOW, artifact_names=["web-test-results"]
+        ),
+    ),
+    verification=JUnitVerification(report_path="web/test-results/junit.xml"),
+    collections=[
+        Collection(name="northwind-web-delivery"),
+        Collection(name="northwind-web-tests", provider="junit"),
+    ],
 )
 
 northwind_postgres = Manifest(
