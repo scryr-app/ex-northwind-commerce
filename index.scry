@@ -14,6 +14,7 @@ from scryr import (
     Manifest,
     PostHogSource,
     ProgrammingLanguage,
+    TrivySecurity,
     Url,
     WebFramework,
     parse_version,
@@ -140,9 +141,11 @@ northwind_api = Manifest(
         ),
     ),
     verification=JUnitVerification(report_path="api/test-results/junit.xml"),
+    security=TrivySecurity(report_path="test-results/security/api-trivy.json"),
     collections=[
         Collection(name="northwind-api-delivery"),
         Collection(name="northwind-api-tests", provider="junit"),
+        Collection(name="northwind-api-security", provider="trivy"),
     ],
 )
 
@@ -167,9 +170,11 @@ northwind_web = Manifest(
         ),
     ),
     verification=JUnitVerification(report_path="web/test-results/junit.xml"),
+    security=TrivySecurity(report_path="test-results/security/web-trivy.json"),
     collections=[
         Collection(name="northwind-web-delivery"),
         Collection(name="northwind-web-tests", provider="junit"),
+        Collection(name="northwind-web-security", provider="trivy"),
     ],
 )
 

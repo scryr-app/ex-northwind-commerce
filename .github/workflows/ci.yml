@@ -88,3 +88,27 @@ jobs:
           path: api/test-results/
           if-no-files-found: warn
           retention-days: 14
+
+  security:
+    name: Dependency vulnerability scans
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v3
+        with:
+          version: "2026.9.1"
+          install: false
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.76.2
+      - name: Generate API and web vulnerability reports
+        run: mise run security:scan
+      - uses: actions/upload-artifact@v4
+        with:
+          name: security-reports
+          path: test-results/security/*-trivy.json
+          if-no-files-found: error
+          retention-days: 14

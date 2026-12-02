@@ -71,3 +71,29 @@ def main():
 if __name__ == "__main__":
     main()
 '''
+
+[tasks."security:scan"]
+description = "Scan the committed API and web dependencies with Trivy"
+dir = "{{config_root}}"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+revision="$(git rev-parse --verify HEAD)"
+report_dir="test-results/security"
+mkdir -p "$report_dir"
+scratch="$(mktemp -d "$report_dir/scan.XXXXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+
+scan() {
+  local component="$1"
+  local excluded="$2"
+  trivy repo --commit "$revision" --scanners vuln --include-dev-deps \
+    --skip-dirs "$excluded" --no-progress --skip-version-check --format json \
+    --output "$scratch/$component-trivy.json" .
+}
+
+scan api web
+scan web api
+mv -f "$scratch/api-trivy.json" "$scratch/web-trivy.json" "$report_dir/"
+'''

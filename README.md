@@ -201,6 +201,25 @@ northwind-commerce/
 └── scripts/
 ```
 
+## Dependency vulnerability scans
+
+CI scans the API and storefront dependency lockfiles, including development
+dependencies, with Trivy. It uploads the JSON reports as the
+**security-reports** artifact. Findings appear in the reports and do not fail CI.
+
+From the repository root with mise, Trivy, and a Scryr CLI that supports
+`collect`, scan the current commit and publish its Security cards to local Scryr:
+
+```bash
+mise run security:scan
+scryr push --git-commit-sha "$(git rev-parse HEAD)"
+scryr collect northwind-api-security
+scryr collect northwind-web-security
+```
+
+The scan records the revision in each report. Rerun it after changing commits
+to refresh the Security cards for that revision.
+
 ## Report build status to Crystal
 
 `.github/workflows/report-action-status.yml` sends the completed **CI** and
