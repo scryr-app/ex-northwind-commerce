@@ -257,3 +257,41 @@ An open map refreshes every 30 seconds after Crystal receives the report.
 For a loopback OSS server, use a dedicated self-hosted runner; GitHub-hosted runners
 cannot reach your machine's `127.0.0.1`. See the complete
 [OSS credentials and connection guide](docs/scryr-connections.md#6-configure-github-actions-reporting).
+
+
+## Scryr Health cards
+
+The storefront declares two **Health** cards in `index.scry`. **Unit Tests**
+reads Vitest's JUnit report. **Playwright** reads a separate Chromium report
+for the offline catalog, case quantities, checkout and payment error recovery.
+These browser tests exercise the storefront with controlled API responses.
+The API block has its own pytest **Unit Tests** card.
+
+To populate the cards locally, use a clean checkout of the revision you want
+to inspect. Install dependencies as described above, install Chromium once
+with `cd web && npx playwright install chromium`, and run from the repository root:
+
+```sh
+revision=$(git rev-parse HEAD)
+(cd api && uv run --extra dev pytest --junitxml=test-results/junit.xml)
+(cd web && npm test -- --run --reporter=junit --outputFile=test-results/junit.xml)
+(cd web && npm run test:playwright)
+
+scryr push --git-commit-sha "$revision"
+scryr collect northwind-api-tests --git-commit-sha "$revision"
+scryr collect northwind-web-tests --git-commit-sha "$revision"
+scryr collect northwind-web-playwright --git-commit-sha "$revision"
+```
+
+Collect each completed report even if its suite reported failures. CI also
+uploads the three reports as `api-test-results`, `web-test-results` and
+`web-playwright-results`. To reuse the cards in another project, declare one
+JUnit collection per report on the corresponding manifest, choose a unique
+collection name and label, and set its report path relative to `index.scry`.
+
+For automatic collection on pushes to main, set the repository variable
+`SCRYR_ENDPOINT` and pin `SCRYR_CLI_REF` to a full Scryr commit that includes
+named JUnit collections. For a remote server, also set `SCRYR_CLERK_ORG_ID`
+and the `SCRYR_TOKEN` secret. CI collects available reports even when a test
+job fails, using the SHA of the push that ran the tests. Push the diagram with
+that same SHA to view its results.

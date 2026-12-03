@@ -46,6 +46,31 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  browser:
+    name: Storefront browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:playwright
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-playwright-results
+          path: web/test-results/playwright/
+          if-no-files-found: warn
+          retention-days: 14
+
   api:
     name: API
     runs-on: ubuntu-latest
@@ -112,3 +137,55 @@ jobs:
           path: test-results/security/*-trivy.json
           if-no-files-found: error
           retention-days: 14
+
+  report-health:
+    name: Collect current-commit Health reports
+    needs: [api, web, browser]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' &&
+          vars.SCRYR_ENDPOINT != '' && vars.SCRYR_CLI_REF != '' }}
+    runs-on: ${{ vars.SCRYR_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate the pinned Scryr revision
+        env:
+          CLI_REF: ${{ vars.SCRYR_CLI_REF }}
+        run: '[[ "$CLI_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          repository: scryr-app/scryr-dev
+          ref: ${{ vars.SCRYR_CLI_REF }}
+          path: .scryr-cli
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-results'
+          path: .health-reports
+      - name: Build the pinned collector
+        run: cargo build --locked --manifest-path .scryr-cli/crystal/Cargo.toml -p crystal-cli
+      - name: Collect each available JUnit report
+        env:
+          SCRYR_ENDPOINT: ${{ vars.SCRYR_ENDPOINT }}
+          SCRYR_CLERK_ORG_ID: ${{ vars.SCRYR_CLERK_ORG_ID }}
+          SCRYR_TOKEN: ${{ secrets.SCRYR_TOKEN }}
+        run: |
+          failed=0
+          collect() {
+            local src=".health-reports/$1/junit.xml" dst="$2" collection="$3"
+            if [[ ! -f "$src" ]]; then
+              echo "::warning::No JUnit report was produced for $collection"
+              return
+            fi
+            mkdir -p "$(dirname "$dst")"
+            cp "$src" "$dst"
+            .scryr-cli/crystal/target/debug/scryr collect "$collection" \
+              --path "$GITHUB_WORKSPACE/index.scry" --manifest-dir "$GITHUB_WORKSPACE/.scryr-cli/manifest" \
+              --git-commit-sha "$GITHUB_SHA" || failed=1
+          }
+          collect api-test-results api/test-results/junit.xml northwind-api-tests
+          collect web-test-results web/test-results/junit.xml northwind-web-tests
+          collect web-playwright-results web/test-results/playwright/junit.xml northwind-web-playwright
+          exit "$failed"
