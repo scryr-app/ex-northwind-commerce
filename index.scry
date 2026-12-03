@@ -9,11 +9,11 @@ from scryr import (
     Forge,
     ForgeTask,
     ForgeTool,
-    JUnitVerification,
     Link,
     Manifest,
     PostHogSource,
     ProgrammingLanguage,
+    TrivySecurity,
     Url,
     WebFramework,
     parse_version,
@@ -62,6 +62,11 @@ northwind_forge = Forge(
                 "npm test -- --run --reporter=default --reporter=junit "
                 "--outputFile.junit=test-results/junit.xml"
             ),
+            dir="web",
+        ),
+        "test:playwright": ForgeTask(
+            description="Run the Chromium storefront journeys and write a JUnit report",
+            run="npm run test:playwright",
             dir="web",
         ),
         "smoke": ForgeTask(
@@ -139,10 +144,14 @@ northwind_api = Manifest(
             workflow=_CI_WORKFLOW, artifact_names=["api-test-results"]
         ),
     ),
-    verification=JUnitVerification(report_path="api/test-results/junit.xml"),
+    security=TrivySecurity(report_path="test-results/security/api-trivy.json"),
     collections=[
         Collection(name="northwind-api-delivery"),
-        Collection(name="northwind-api-tests", provider="junit"),
+        Collection(
+            name="northwind-api-tests", provider="junit",
+            label="Unit Tests", report_path="api/test-results/junit.xml",
+        ),
+        Collection(name="northwind-api-security", provider="trivy"),
     ],
 )
 
@@ -163,13 +172,21 @@ northwind_web = Manifest(
     delivery=GitHubDelivery(
         repository=_GITHUB_REPOSITORY,
         builds=ActionsBuildSource(
-            workflow=_CI_WORKFLOW, artifact_names=["web-test-results"]
+            workflow=_CI_WORKFLOW, artifact_names=["web-test-results", "web-playwright-results"]
         ),
     ),
-    verification=JUnitVerification(report_path="web/test-results/junit.xml"),
+    security=TrivySecurity(report_path="test-results/security/web-trivy.json"),
     collections=[
         Collection(name="northwind-web-delivery"),
-        Collection(name="northwind-web-tests", provider="junit"),
+        Collection(
+            name="northwind-web-tests", provider="junit",
+            label="Unit Tests", report_path="web/test-results/junit.xml",
+        ),
+        Collection(
+            name="northwind-web-playwright", provider="junit",
+            label="Playwright", report_path="web/test-results/playwright/junit.xml",
+        ),
+        Collection(name="northwind-web-security", provider="trivy"),
     ],
 )
 
