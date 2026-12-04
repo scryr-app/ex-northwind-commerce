@@ -2,7 +2,7 @@
 
 from scryr import (
     Classification,
-    Collection,
+    Collector,
     CredentialRef,
     DeploymentTarget,
     Diagram,
@@ -29,6 +29,10 @@ _LOCAL_DEPLOYMENTS = [DeploymentTarget.unknown, DeploymentTarget.terraform]
 _APP_DEPLOYMENTS = [DeploymentTarget.render, *_LOCAL_DEPLOYMENTS]
 _GITHUB_REPOSITORY = GitHubRepository(owner="scryr-app", name="ex-northwind-commerce")
 _CI_WORKFLOW = ".github/workflows/ci.yml"
+
+
+def _source_link(name: str, path: str) -> Link:
+    return Link(site_name=name, http_url=Url(f"{_REPO_URL}/blob/main/{path}"))
 
 
 northwind_forge = Forge(
@@ -126,15 +130,18 @@ northwind_api = Manifest(
     manifest_id="northwind-commerce/api",
     name="nwapi",
     classification=Classification.internal_api,
-    tags=["api", "fastapi", "catalog", "checkout", "risk"],
     forges=[northwind_forge.name],
     description="FastAPI service that exposes product catalog, order, risk-control, and checkout workflows for the storefront.",
     languages=[ProgrammingLanguage.python],
     frameworks=[WebFramework.fastapi],
     deployments=_APP_DEPLOYMENTS,
     owners="Commerce",
-    docs=["api/src/northwind_api/main.py", "docs/architecture.md", "docs/runbook.md"],
-    links=[
+    docs=[
+        _source_link("FastAPI entry point", "api/src/northwind_api/main.py"),
+        _source_link("Architecture", "docs/architecture.md"),
+        _source_link("Runbook", "docs/runbook.md"),
+    ],
+    website=[
         Link(site_name="Source", http_url=_REPO_URL),
         Link(site_name="Grafana", http_url=Url(_GRAFANA_DASHBOARD)),
     ],
@@ -145,13 +152,15 @@ northwind_api = Manifest(
         ),
     ),
     security=TrivySecurity(report_path="test-results/security/api-trivy.json"),
-    collections=[
-        Collection(name="northwind-api-delivery"),
-        Collection(
-            name="northwind-api-tests", provider="junit",
-            label="Unit Tests", report_path="api/test-results/junit.xml",
+    collectors=[
+        Collector(name="northwind-api-delivery"),
+        Collector(
+            name="northwind-api-tests",
+            provider="junit",
+            label="Unit Tests",
+            report_path="api/test-results/junit.xml",
         ),
-        Collection(name="northwind-api-security", provider="trivy"),
+        Collector(name="northwind-api-security", provider="trivy"),
     ],
 )
 
@@ -167,26 +176,35 @@ northwind_web = Manifest(
     languages=[ProgrammingLanguage.typescript],
     deployments=_APP_DEPLOYMENTS,
     owners="Commerce",
-    docs=["web/src/App.tsx", "web/src/api.ts", "README.md"],
-    links=[Link(site_name="Source", http_url=_REPO_URL)],
+    docs=[
+        _source_link("Storefront source", "web/src/App.tsx"),
+        _source_link("API client", "web/src/api.ts"),
+        _source_link("Project README", "README.md"),
+    ],
+    website=[Link(site_name="Source", http_url=_REPO_URL)],
     delivery=GitHubDelivery(
         repository=_GITHUB_REPOSITORY,
         builds=ActionsBuildSource(
-            workflow=_CI_WORKFLOW, artifact_names=["web-test-results", "web-playwright-results"]
+            workflow=_CI_WORKFLOW,
+            artifact_names=["web-test-results", "web-playwright-results"],
         ),
     ),
     security=TrivySecurity(report_path="test-results/security/web-trivy.json"),
-    collections=[
-        Collection(name="northwind-web-delivery"),
-        Collection(
-            name="northwind-web-tests", provider="junit",
-            label="Unit Tests", report_path="web/test-results/junit.xml",
+    collectors=[
+        Collector(name="northwind-web-delivery"),
+        Collector(
+            name="northwind-web-tests",
+            provider="junit",
+            label="Unit Tests",
+            report_path="web/test-results/junit.xml",
         ),
-        Collection(
-            name="northwind-web-playwright", provider="junit",
-            label="Playwright", report_path="web/test-results/playwright/junit.xml",
+        Collector(
+            name="northwind-web-playwright",
+            provider="junit",
+            label="Playwright",
+            report_path="web/test-results/playwright/junit.xml",
         ),
-        Collection(name="northwind-web-security", provider="trivy"),
+        Collector(name="northwind-web-security", provider="trivy"),
     ],
 )
 
@@ -201,12 +219,23 @@ northwind_postgres = Manifest(
     languages=[ProgrammingLanguage.sql],
     deployments=_LOCAL_DEPLOYMENTS,
     owners="Commerce",
-    docs=["api/migrations/001_initial.sql"],
-    links=[Link(site_name="Source", http_url=_REPO_URL)],
+    docs=[
+        _source_link("Initial migration", "api/migrations/001_initial.sql"),
+    ],
+    website=[Link(site_name="Source", http_url=_REPO_URL)],
 )
 
 northwind_redis = Manifest(
+    manifest_id="northwind-commerce/cache",
     name="northwind-cache",
+    collectors=[
+        Collector(
+            name="northwind-cache-tests",
+            provider="junit",
+            label="Cache Demo",
+            report_path="api/test-results/cache-demo.xml",
+        )
+    ],
     classification=Classification.cache_store,
     tags=["cache", "redis", "session-state"],
     forges=[northwind_forge.name],
@@ -216,11 +245,20 @@ northwind_redis = Manifest(
     languages=[ProgrammingLanguage.c],
     deployments=_LOCAL_DEPLOYMENTS,
     owners="Commerce",
-    links=[Link(site_name="Source", http_url=_REPO_URL)],
+    website=[Link(site_name="Source", http_url=_REPO_URL)],
 )
 
 stripe_integration = Manifest(
+    manifest_id="northwind-commerce/payments",
     name="stripe-integration",
+    collectors=[
+        Collector(
+            name="northwind-payments-tests",
+            provider="junit",
+            label="Payments Demo",
+            report_path="api/test-results/payments-demo.xml",
+        )
+    ],
     classification=Classification.public_api,
     tags=["payment", "stripe", "checkout", "risk-controls"],
     forges=[northwind_forge.name],
@@ -228,8 +266,11 @@ stripe_integration = Manifest(
     description="Stripe test-mode payment integration guarded by order velocity, high-value purchase, and expedited shipping risk controls.",
     deployments=[DeploymentTarget.unknown],
     owners="Commerce",
-    docs=["api/src/northwind_api/stripe_client.py", "api/src/northwind_api/risk.py"],
-    links=[Link(site_name="Stripe Docs", http_url=Url("https://stripe.com/docs"))],
+    docs=[
+        _source_link("Stripe client", "api/src/northwind_api/stripe_client.py"),
+        _source_link("Risk controls", "api/src/northwind_api/risk.py"),
+    ],
+    website=[Link(site_name="Stripe Docs", http_url=Url("https://stripe.com/docs"))],
 )
 
 northwind_commerce_diagram = Diagram(

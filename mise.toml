@@ -97,3 +97,26 @@ scan api web
 scan web api
 mv -f "$scratch/api-trivy.json" "$scratch/web-trivy.json" "$report_dir/"
 '''
+
+
+[tasks."health:demo"]
+description = "Regenerate local JUnit demos, including intentional setup errors and skips"
+dir = "{{config_root}}/api"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+run_report() {
+  local report="$1"
+  shift
+  local status=0
+  uv run --locked --extra dev pytest "$@" --junitxml="test-results/$report.xml" \
+    -o junit_logging=all -o junit_log_passing_tests=true || status=$?
+  if [ "$status" -ne 1 ]; then
+    echo "Expected intentional demo errors (pytest status 1), got $status" >&2
+    exit 1
+  fi
+}
+run_report junit tests demo/test_health_outcomes.py demo/test_catalog_risk.py
+run_report cache-demo demo/test_cache.py
+run_report payments-demo demo/test_payments.py
+'''

@@ -261,11 +261,11 @@ cannot reach your machine's `127.0.0.1`. See the complete
 
 ## Scryr Health cards
 
-The storefront declares two **Health** cards in `index.scry`. **Unit Tests**
-reads Vitest's JUnit report. **Playwright** reads a separate Chromium report
-for the offline catalog, case quantities, checkout and payment error recovery.
-These browser tests exercise the storefront with controlled API responses.
-The API block has its own pytest **Unit Tests** card.
+The `northwind-web` block has one **Health** card with **Unit Tests** (Vitest)
+and **Playwright** (Chromium) rows in its JUnit chart. Playwright covers the
+offline catalog, case quantities, checkout, and payment error recovery with
+controlled API responses. The `nwapi` block has a separate Health card for
+pytest. Use **Enlarge Card** to inspect individual tests and run details.
 
 To populate the cards locally, use a clean checkout of the revision you want
 to inspect. Install dependencies as described above, install Chromium once
@@ -283,15 +283,49 @@ scryr collect northwind-web-tests --git-commit-sha "$revision"
 scryr collect northwind-web-playwright --git-commit-sha "$revision"
 ```
 
+To demonstrate all JUnit outcomes on the local API Health card, run the opt-in
+cases alongside the regular API tests. This command writes
+`api/test-results/junit.xml` and exits with status 1 because the demo includes
+two assertion failures, two fixture setup errors, and two skips. Include
+`demo/test_health_outcomes.py` explicitly to run the demo cases.
+
+```sh
+(cd api && uv run --extra dev pytest tests demo/test_health_outcomes.py --junitxml=test-results/junit.xml)
+scryr collect northwind-api-tests --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$(git rev-parse HEAD)"
+```
+
 Collect each completed report even if its suite reported failures. CI also
 uploads the three reports as `api-test-results`, `web-test-results` and
 `web-playwright-results`. To reuse the cards in another project, declare one
-JUnit collection per report on the corresponding manifest, choose a unique
-collection name and label, and set its report path relative to `index.scry`.
+JUnit collector per report on the corresponding manifest, choose a unique
+collector name and label, and set its report path relative to `index.scry`.
 
 For automatic collection on pushes to main, set the repository variable
 `SCRYR_ENDPOINT` and pin `SCRYR_CLI_REF` to a full Scryr commit that includes
-named JUnit collections. For a remote server, also set `SCRYR_CLERK_ORG_ID`
+named JUnit collectors. For a remote server, also set `SCRYR_CLERK_ORG_ID`
 and the `SCRYR_TOKEN` secret. CI collects available reports even when a test
 job fails, using the SHA of the push that ran the tests. Push the diagram with
 that same SHA to view its results.
+
+
+### Expanded local Health demo
+
+Run `mise run health:demo` from the repository root to regenerate the API,
+cache, and payments JUnit reports. The opt-in `api/demo/` cases intentionally
+include setup errors and skips alongside passing checks. Cache and payments
+use local stubs; they do not contact Redis or Stripe. Normal `api/tests/` runs
+exclude these demo cases. Passing output, failure details, and skip reasons are
+captured for the Health card's individual-test drilldown.
+
+After committing the example changes, refresh the local diagram and collect
+all reports using the same revision:
+
+```sh
+revision="$(git rev-parse HEAD)"
+scryr push --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
+for collector in northwind-api-tests northwind-cache-tests northwind-payments-tests northwind-web-tests northwind-web-playwright; do
+  scryr collect "$collector" --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
+done
+```
+
+Regenerate the web and Playwright reports with the commands above before collecting them.
