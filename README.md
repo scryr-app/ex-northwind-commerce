@@ -204,7 +204,7 @@ northwind-commerce/
 ## Dependency vulnerability scans
 
 CI scans the API and storefront dependency lockfiles, including development
-dependencies, with Trivy. It uploads the JSON reports as the
+dependencies, and both Dockerfile base images (Linux/amd64) with Trivy. It uploads the JSON reports as the
 **security-reports** artifact. Findings appear in the reports and do not fail CI.
 
 From the repository root with mise, Trivy, and a Scryr CLI that supports
@@ -215,10 +215,18 @@ mise run security:scan
 scryr push --git-commit-sha "$(git rev-parse HEAD)"
 scryr collect northwind-api-security
 scryr collect northwind-web-security
+revision="$(git rev-parse HEAD)"
+scryr collect northwind-api-base-image --git-commit-sha "$revision"
+scryr collect northwind-web-base-image --git-commit-sha "$revision"
 ```
 
-The scan records the revision in each report. Rerun it after changing commits
+Lockfile scans record the revision. Image collectors use the supplied revision to associate the scan with the Dockerfile. Rerun the scans after changing commits
 to refresh the Security cards for that revision.
+
+With Grype installed, run `mise run security:grype` to scan the storefront lockfile
+with a second scanner. Collect its SARIF report with
+`scryr collect Grype --git-commit-sha "$(git rev-parse HEAD)"`. It appears
+alongside the storefront’s two Trivy reports.
 
 ## Report build status to Crystal
 
