@@ -161,7 +161,46 @@ send, so its charts can remain empty even when custom events are arriving.
 See [product analytics](docs/product-analytics.md) for the event definitions,
 Render build-time configuration, and free-plan usage.
 
+### Runtime and Metrics in local Scryr
+
+With Docker running, prepare the database services and Prometheus from the
+Northwind checkout:
+
+```bash
+test -f .env || cp .env.example .env
+docker compose up --wait postgres redis
+mise run metrics:up
+```
+
+In the Scryr checkout, start the local Runtime runner with the Northwind
+manifest registered. Restart the runner with this setting after editing the
+service declarations.
+
+```bash
+SCRYR_LOCAL_RUNTIME_MANIFESTS=/path/to/ex-northwind-commerce/index.scry \
+  mise run contribute:oss:runtime
+```
+
+Upload Northwind from its checkout with a Scryr CLI that supports Runtime and
+Metrics. Then start the API from the `nwapi` Runtime card and the storefront
+from the `northwind-web` Runtime card. The API uses port 8001 so it can run
+alongside Scryr's API on port 8000. Install the storefront's dependencies with
+`npm --prefix web ci` before starting it.
+
+```bash
+revision=$(git rev-parse HEAD)
+scryr push --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
+scryr collect --watch --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
+```
+
+The Metrics cards on `nwapi`, `northwind-postgres`, and `northwind-cache`
+show 15-minute windows. Visit the storefront or request
+`http://127.0.0.1:8001/catalog` across multiple API export intervals to
+populate the latency and rate graphs. PostgreSQL and Redis report independently
+of API traffic.
+
 ## Integration Tests
+
 
 The [integration suite](tests/integration/test_hosted_app.py) exercises the shipped
 frontend/API over HTTP, with real Postgres and Redis connections and with both
