@@ -11,10 +11,14 @@ from scryr import (
     ForgeTool,
     Link,
     Manifest,
+    MetricQuery,
+    MetricsCollector,
     PostHogSource,
     ProgrammingLanguage,
+    PrometheusSource,
     SecretRequirement,
     TrivySecurity,
+    UpperLimit,
     Url,
     WebFramework,
     parse_version,
@@ -121,11 +125,23 @@ _NORTHWIND_ANALYTICS = PostHogSource(
 )
 
 
-# Grafana remains a linked dashboard. Current Scryr manifests support PostHog
-# analytics, but do not serialize a Prometheus query source.
 _GRAFANA_DASHBOARD = (
     "https://nimbleomelette894.grafana.net/d/northwind-observability/northwind-commerce"
 )
+
+_LOCAL_PROMETHEUS = PrometheusSource(endpoint="http://127.0.0.1:19090")
+_LOCAL_LABEL = 'deployment_environment_name="local"'
+_CATALOG_LABELS = f'job="northwind-api",{_LOCAL_LABEL},route="/catalog"'
+_CATALOG_REQUESTS = "northwind_http_requests_total"
+_CATALOG_DURATION = "northwind_http_request_duration_seconds"
+_CATALOG_RATE = f"sum(rate({_CATALOG_REQUESTS}{{{_CATALOG_LABELS}}}[5m]))"
+_POSTGRES_LABELS = f'{_LOCAL_LABEL},postgresql_database_name="northwind"'
+
+
+def _catalog_error_percentage(status_class: int) -> str:
+    errors = f'sum(rate({_CATALOG_REQUESTS}{{{_CATALOG_LABELS},status_code=~"{status_class}.."}}[5m]))'
+    return f"100 * ({errors} or (0 * {_CATALOG_RATE})) / ({_CATALOG_RATE} > 0)"
+
 
 northwind_api = Manifest(
     manifest_id="northwind-commerce/api",
@@ -166,6 +182,45 @@ northwind_api = Manifest(
         )
     ],
     collectors=[
+        MetricsCollector(
+            name="northwind-catalog-runtime",
+            source=_LOCAL_PROMETHEUS,
+            environment="local",
+            every_seconds=60,
+            window_seconds=900,
+            step_seconds=15,
+            queries=[
+                *[
+                    MetricQuery(
+                        name=f"p{round(quantile * 100)} latency",
+                        expression=(
+                            f"histogram_quantile({quantile}, sum by (le) (rate("
+                            f"{_CATALOG_DURATION}_bucket{{{_CATALOG_LABELS}}}[5m])))"
+                        ),
+                        unit="s",
+                        threshold=UpperLimit(value=0.5) if quantile == 0.95 else None,
+                    )
+                    for quantile in (0.5, 0.95, 0.99)
+                ],
+                MetricQuery(
+                    name="request rate", expression=_CATALOG_RATE, unit="{request}/s"
+                ),
+                MetricQuery(
+                    name="observed requests",
+                    expression=f"sum({_CATALOG_REQUESTS}{{{_CATALOG_LABELS}}})",
+                    unit="{request}",
+                ),
+                MetricQuery(
+                    name="HTTP 4xx", expression=_catalog_error_percentage(4), unit="%"
+                ),
+                MetricQuery(
+                    name="HTTP 5xx",
+                    expression=_catalog_error_percentage(5),
+                    unit="%",
+                    threshold=UpperLimit(value=1.0),
+                ),
+            ],
+        ),
         Collector(
             name="northwind-api-dotenv-example",
             provider="settings",
@@ -270,7 +325,48 @@ northwind_web = Manifest(
 )
 
 northwind_postgres = Manifest(
+    manifest_id="northwind-commerce/postgres",
     name="northwind-postgres",
+    collectors=[
+        MetricsCollector(
+            name="northwind-postgres-runtime",
+            source=_LOCAL_PROMETHEUS,
+            environment="local",
+            every_seconds=60,
+            window_seconds=900,
+            step_seconds=15,
+            queries=[
+                MetricQuery(
+                    name="database size",
+                    expression=f"postgresql_db_size_bytes{{{_POSTGRES_LABELS}}} / 1024^2",
+                    unit="MiBy",
+                ),
+                MetricQuery(
+                    name="database backends",
+                    expression=f"postgresql_backends{{{_POSTGRES_LABELS}}}",
+                    unit="{backend}",
+                ),
+                MetricQuery(
+                    name="commit rate",
+                    expression=f"rate(postgresql_commits_total{{{_POSTGRES_LABELS}}}[2m])",
+                    unit="{commit}/s",
+                ),
+                MetricQuery(
+                    name="rollback rate",
+                    expression=f"rate(postgresql_rollbacks_total{{{_POSTGRES_LABELS}}}[2m])",
+                    unit="{rollback}/s",
+                ),
+                MetricQuery(
+                    name="disk block reads",
+                    expression=(
+                        "sum(rate(postgresql_blocks_read_total{"
+                        f'{_POSTGRES_LABELS},source=~".*_read"}}[2m]))'
+                    ),
+                    unit="{block}/s",
+                ),
+            ],
+        ),
+    ],
     classification=Classification.database,
     tags=["database", "postgres", "migrations", "orders"],
     forges=[northwind_forge.name],
@@ -290,12 +386,47 @@ northwind_redis = Manifest(
     manifest_id="northwind-commerce/cache",
     name="northwind-cache",
     collectors=[
+        MetricsCollector(
+            name="northwind-redis-runtime",
+            source=_LOCAL_PROMETHEUS,
+            environment="local",
+            every_seconds=60,
+            window_seconds=900,
+            step_seconds=15,
+            queries=[
+                MetricQuery(
+                    name="allocated memory",
+                    expression=f"redis_memory_used_bytes{{{_LOCAL_LABEL}}} / 1024^2",
+                    unit="MiBy",
+                ),
+                MetricQuery(
+                    name="connected clients",
+                    expression=f"redis_clients_connected{{{_LOCAL_LABEL}}}",
+                    unit="{client}",
+                ),
+                MetricQuery(
+                    name="command rate",
+                    expression=f"rate(redis_commands_processed_total{{{_LOCAL_LABEL}}}[2m])",
+                    unit="{command}/s",
+                ),
+                MetricQuery(
+                    name="key eviction rate",
+                    expression=f"rate(redis_keys_evicted_total{{{_LOCAL_LABEL}}}[2m])",
+                    unit="{key}/s",
+                ),
+                MetricQuery(
+                    name="uptime",
+                    expression=f"redis_uptime_seconds_total{{{_LOCAL_LABEL}}} / 60",
+                    unit="min",
+                ),
+            ],
+        ),
         Collector(
             name="northwind-cache-tests",
             provider="junit",
             label="Cache Demo",
             report_path="api/test-results/cache-demo.xml",
-        )
+        ),
     ],
     classification=Classification.cache_store,
     tags=["cache", "redis", "session-state"],

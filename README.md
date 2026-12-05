@@ -161,6 +161,58 @@ send, so its charts can remain empty even when custom events are arriving.
 See [product analytics](docs/product-analytics.md) for the event definitions,
 Render build-time configuration, and free-plan usage.
 
+### Live metrics in Scryr
+
+From the repository root, start Docker Desktop and make sure `mise` and `uv` are installed.
+Start the existing PostgreSQL and Redis services and the local telemetry backend:
+
+```bash
+test -f .env || cp .env.example .env
+docker compose up -d postgres redis
+mise run metrics:up
+```
+
+Start the instrumented API in a separate terminal:
+
+```bash
+mise run metrics:api
+```
+
+The instrumented API listens at **127.0.0.1:8002** and exports OpenTelemetry data
+once a minute. The OpenTelemetry Collector reads the PostgreSQL statistics
+views and Redis INFO every 15 seconds, then sends measurements to the local
+Prometheus at **127.0.0.1:19090**. It uses the two databases' local development
+settings. Set `NORTHWIND_POSTGRES_MONITOR_PASSWORD` before starting the Collector
+if you changed the sample PostgreSQL password.
+
+Open [the catalog](http://127.0.0.1:8002/catalog) to generate ordinary API
+traffic. Rate and latency graphs need traffic across at least two API export
+intervals. The PostgreSQL and Redis graphs update independently of API traffic.
+
+Run a [Scryr build with Metrics support](https://github.com/scryr-app/scryr-dev/issues/176) on port 8000,
+then use its CLI to upload the diagram and start the scheduled collectors:
+
+```bash
+revision=$(git rev-parse HEAD)
+scryr push --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
+scryr collect --watch --endpoint http://127.0.0.1:8000/graphql
+```
+
+The three Metrics cards refresh from Prometheus each minute and show
+15-minute windows sampled every 15 seconds.
+
+| Block | Live metrics |
+| --- | --- |
+| `nwapi` | Catalog p50, p95, and p99 latency, request rate and count, HTTP 4xx and 5xx percentages |
+| `northwind-postgres` | Database size, database backends, commit and rollback rates, disk block reads |
+| `northwind-cache` | Allocated memory, connected clients, command rate, key eviction rate, uptime |
+
+PostgreSQL and Redis counters include work from monitoring connections.
+Catalog requests exercise the API's read-only catalog route.
+
+To stop the metrics services, interrupt `metrics:api` and run
+`docker compose -f docker-compose.metrics.yml down`.
+
 ## Integration Tests
 
 The [integration suite](tests/integration/test_hosted_app.py) exercises the shipped
