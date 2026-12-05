@@ -13,6 +13,7 @@ from scryr import (
     Manifest,
     PostHogSource,
     ProgrammingLanguage,
+    SecretRequirement,
     TrivySecurity,
     Url,
     WebFramework,
@@ -152,7 +153,31 @@ northwind_api = Manifest(
         ),
     ),
     security=TrivySecurity(report_path="test-results/security/api-trivy.json"),
+    secrets=[
+        SecretRequirement(name=name, environment="local")
+        for name in (
+            "DATABASE_URL",
+            "STRIPE_SECRET_KEY",
+            "STRIPE_WEBHOOK_SECRET",
+            "TURNSTILE_SECRET_KEY",
+            "RESEND_API_KEY",
+            "METRICS_TOKEN",
+            "OTEL_EXPORTER_OTLP_HEADERS",
+        )
+    ],
     collectors=[
+        Collector(
+            name="northwind-api-dotenv-example",
+            provider="settings",
+            report_path="test-results/settings/api-dotenv-example.json",
+            public_env_vars={"APP_ENV": "APP_ENV", "CORS_ORIGINS": "CORS_ORIGINS"},
+        ),
+        Collector(
+            name="northwind-api-compose",
+            provider="settings",
+            report_path="test-results/settings/api-compose.json",
+            public_env_vars={"CORS_ORIGINS": "CORS_ORIGINS"},
+        ),
         Collector(name="northwind-api-delivery"),
         Collector(
             name="northwind-api-tests",
@@ -196,6 +221,27 @@ northwind_web = Manifest(
     ),
     security=TrivySecurity(report_path="test-results/security/web-trivy.json"),
     collectors=[
+        Collector(
+            name="northwind-web-dockerfile",
+            provider="settings",
+            report_path="test-results/settings/web-dockerfile.json",
+            public_env_vars={"VITE_API_URL": "VITE_API_URL"},
+        ),
+        Collector(
+            name="northwind-web-dotenv-example",
+            provider="settings",
+            report_path="test-results/settings/web-dotenv-example.json",
+            public_env_vars={
+                "VITE_API_URL": "VITE_API_URL",
+                "VITE_APP_ENV": "VITE_APP_ENV",
+            },
+        ),
+        Collector(
+            name="northwind-web-compose",
+            provider="settings",
+            report_path="test-results/settings/web-compose.json",
+            public_env_vars={"VITE_API_URL": "VITE_API_URL"},
+        ),
         Collector(name="northwind-web-delivery"),
         Collector(
             name="northwind-web-tests",

@@ -138,3 +138,51 @@ run_report junit tests demo/test_health_outcomes.py demo/test_catalog_risk.py
 run_report cache-demo demo/test_cache.py
 run_report payments-demo demo/test_payments.py
 '''
+
+[tasks."settings:collect"]
+description = "Project public configuration from the example dotenv, Docker Compose, and the Dockerfile"
+dir = "{{config_root}}"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+report_dir="test-results/settings"
+mkdir -p "$report_dir"
+scratch="$(mktemp -d "$report_dir/collect.XXXXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+
+# Resolve the public example defaults without the developer's private .env file.
+unset APP_ENV CORS_ORIGINS VITE_API_URL VITE_APP_ENV
+compose() {
+  docker compose --env-file .env.example config --no-env-resolution "$@"
+}
+
+compose --environment | jq -Rn '
+  [inputs | capture("^(?<key>APP_ENV|CORS_ORIGINS|VITE_API_URL|VITE_APP_ENV)=(?<value>.*)$")] | from_entries
+' > "$scratch/defaults.json"
+
+jq '{environment: "local", variables: (with_entries(select(.key == "APP_ENV" or .key == "CORS_ORIGINS")))}' \
+  "$scratch/defaults.json" > "$scratch/api-dotenv-example.json"
+jq '{environment: "local", variables: (with_entries(select(.key == "VITE_API_URL" or .key == "VITE_APP_ENV")))}' \
+  "$scratch/defaults.json" > "$scratch/web-dotenv-example.json"
+
+compose --format json | jq -e '
+  .services | {
+    api: {environment: "local", variables: (.api.environment | {CORS_ORIGINS})},
+    web: {environment: "local", variables: (.web.environment | {VITE_API_URL})}
+  }
+' > "$scratch/compose.json"
+
+jq '.api' "$scratch/compose.json" > "$scratch/api-compose.json"
+jq '.web' "$scratch/compose.json" > "$scratch/web-compose.json"
+
+# The web build sets this exact Dockerfile ENV instruction to a JSON-quoted literal.
+jq -eRn '
+  [inputs | capture("^ENV VITE_API_URL=(?<literal>.*)$").literal | fromjson]
+  | if length == 1 then {environment: "local", variables: {VITE_API_URL: .[0]}}
+    else error("Expected one Dockerfile ENV VITE_API_URL instruction")
+    end
+' < Dockerfile > "$scratch/web-dockerfile.json"
+
+mv -f "$scratch"/{api,web}-*.json "$report_dir/"
+'''

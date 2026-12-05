@@ -339,3 +339,22 @@ done
 ```
 
 Regenerate the web and Playwright reports with the commands above before collecting them.
+
+### Setting card
+
+The API and storefront show local settings from the checked-in example dotenv
+and Docker Compose configuration. The storefront also shows the Dockerfile
+build default for `VITE_API_URL`. Its empty Dockerfile value and the localhost
+URL supplied by Compose appear together on the card. The API declares its
+secret names in the manifest. Collection does not read a developer's private
+`.env` file.
+
+Generate the reports with Docker Compose and `jq`, then upload them to the same
+Scryr instance as the diagram:
+
+```sh
+mise run settings:collect
+for collector in northwind-api-{dotenv-example,compose} northwind-web-{dockerfile,dotenv-example,compose}; do
+  scryr collect "$collector" --endpoint http://127.0.0.1:8000/graphql
+done
+```
