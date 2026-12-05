@@ -1,0 +1,30 @@
+name: northwind-metrics
+
+services:
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.142.0
+    command: ["--config=/etc/otelcol-contrib/northwind.yml"]
+    environment:
+      NORTHWIND_POSTGRES_MONITOR_PASSWORD: ${NORTHWIND_POSTGRES_MONITOR_PASSWORD:-northwind}
+    volumes:
+      - ./infra/monitoring/collector.local.yml:/etc/otelcol-contrib/northwind.yml:ro
+    ports:
+      - "127.0.0.1:14318:4318"
+    depends_on:
+      - prometheus
+
+  prometheus:
+    image: quay.io/prometheus/prometheus:v3.9.0
+    command:
+      - "--config.file=/etc/prometheus/northwind.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=1d"
+      - "--web.enable-otlp-receiver"
+    volumes:
+      - ./infra/monitoring/prometheus.local.yml:/etc/prometheus/northwind.yml:ro
+      - prometheus:/prometheus
+    ports:
+      - "127.0.0.1:19090:9090"
+
+volumes:
+  prometheus:

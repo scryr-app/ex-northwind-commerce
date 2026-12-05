@@ -1,0 +1,51 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+  postgresql:
+    endpoint: host.docker.internal:5432
+    username: northwind
+    password: ${env:NORTHWIND_POSTGRES_MONITOR_PASSWORD}
+    databases: [northwind]
+    collection_interval: 15s
+    tls:
+      insecure: true
+  redis:
+    endpoint: host.docker.internal:6379
+    collection_interval: 15s
+
+processors:
+  resource/local:
+    attributes:
+      - key: deployment.environment.name
+        value: local
+        action: upsert
+  filter/database:
+    error_mode: ignore
+    metrics:
+      metric:
+        - >-
+          not IsMatch(name, "^(postgresql[.](backends|blocks_read|commits|db_size|rollbacks)|redis[.](clients[.]connected|commands[.]processed|keys[.]evicted|memory[.]used|uptime))$")
+
+exporters:
+  otlphttp/prometheus:
+    endpoint: http://prometheus:9090/api/v1/otlp
+  nop:
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      exporters: [otlphttp/prometheus]
+    metrics/database:
+      receivers: [postgresql, redis]
+      processors: [filter/database, resource/local]
+      exporters: [otlphttp/prometheus]
+    traces:
+      receivers: [otlp]
+      exporters: [nop]
+    logs:
+      receivers: [otlp]
+      exporters: [nop]

@@ -1,0 +1,4 @@
+otlp:
+  promote_resource_attributes:
+    - deployment.environment.name
+    - postgresql.database.name
