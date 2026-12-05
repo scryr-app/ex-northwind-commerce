@@ -228,6 +228,8 @@ with a second scanner. Collect its SARIF report with
 `scryr collect Grype --git-commit-sha "$(git rev-parse HEAD)"`. It appears
 alongside the storefront’s two Trivy reports.
 
+![Storefront Vulnerabilities card combining three reports](docs/vulnerabilities-card.png)
+
 ## Report build status to Crystal
 
 `.github/workflows/report-action-status.yml` sends the completed **CI** and
