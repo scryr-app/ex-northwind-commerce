@@ -161,6 +161,11 @@ northwind_api = Manifest(
             report_path="api/test-results/junit.xml",
         ),
         Collector(name="northwind-api-security", provider="trivy"),
+        Collector(
+            name="northwind-api-base-image",
+            provider="trivy",
+            report_path="test-results/security/api-image-trivy.json",
+        ),
     ],
 )
 
@@ -205,6 +210,16 @@ northwind_web = Manifest(
             report_path="web/test-results/playwright/junit.xml",
         ),
         Collector(name="northwind-web-security", provider="trivy"),
+        Collector(
+            name="northwind-web-base-image",
+            provider="trivy",
+            report_path="test-results/security/web-image-trivy.json",
+        ),
+        Collector(
+            name="Grype",
+            provider="sarif",
+            report_path="test-results/security/web-grype.sarif",
+        ),
     ],
 )
 

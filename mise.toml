@@ -95,9 +95,27 @@ scan() {
 
 scan api web
 scan web api
-mv -f "$scratch/api-trivy.json" "$scratch/web-trivy.json" "$report_dir/"
+# Scan the Dockerfile stages separately so the card can distinguish image and lockfile findings.
+scan_image() {
+  local component="$1" stage="$2" image
+  image="$(awk -v stage="$stage" '$1 == "FROM" && $3 == "AS" && $4 == stage { print $2 }' Dockerfile)"
+  trivy image --platform linux/amd64 --scanners vuln --no-progress --skip-version-check \
+    --format json --output "$scratch/$component-image-trivy.json" "$image"
+}
+
+scan_image api runtime
+scan_image web web
+mv -f "$scratch/"*-trivy.json "$report_dir/"
 '''
 
+
+[tasks."security:grype"]
+description = "Scan the storefront lockfile with Grype and write SARIF"
+dir = "{{config_root}}"
+run = """
+mkdir -p test-results/security
+grype file:web/package-lock.json -o sarif --file test-results/security/web-grype.sarif
+"""
 
 [tasks."health:demo"]
 description = "Regenerate local JUnit demos, including intentional setup errors and skips"
