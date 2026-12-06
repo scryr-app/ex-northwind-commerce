@@ -186,3 +186,13 @@ jq -eRn '
 
 mv -f "$scratch"/{api,web}-*.json "$report_dir/"
 '''
+
+[tasks."metrics:up"]
+description = "Start the local OpenTelemetry Collector and Prometheus"
+dir = "{{config_root}}"
+run = "docker compose -f docker-compose.metrics.yml up -d --force-recreate --wait"
+
+[tasks."metrics:api"]
+description = "Run a local Northwind API with OTLP export on port 8002"
+dir = "{{config_root}}"
+run = "APP_ENV=local OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:14318 OTEL_EXPORTER_OTLP_HEADERS= OTEL_METRIC_EXPORT_INTERVAL=60 OTEL_TRACE_SAMPLE_RATIO=0 REQUEST_LOG_SAMPLE_RATIO=0 uv run --project api --locked uvicorn northwind_api.main:app --host 127.0.0.1 --port 8002"
