@@ -3,6 +3,8 @@
 from scryr import (
     Classification,
     Collector,
+    Connection,
+    ConnectionType,
     CredentialRef,
     DeploymentTarget,
     Diagram,
@@ -144,9 +146,41 @@ def _catalog_error_percentage(status_class: int) -> str:
     return f"100 * ({errors} or (0 * {_CATALOG_RATE})) / ({_CATALOG_RATE} > 0)"
 
 
+risk_scoring = Manifest(
+    name="Checkout Risk Scoring",
+    classification=Classification.internal_api,
+    description="Scores the order from its total, quantity, shipping speed, and selected products.",
+    docs=[_source_link("Risk scoring", "api/src/northwind_api/risk.py")],
+)
+payment_client = Manifest(
+    name="Stripe Payment Client",
+    classification=Classification.sdk,
+    description="Creates the payment intent for the selected order.",
+    docs=[_source_link("Stripe client", "api/src/northwind_api/stripe_client.py")],
+)
+checkout_handler = Manifest(
+    name="Checkout Endpoint",
+    classification=Classification.rest,
+    description="Validates the cart, scores checkout risk, creates a payment intent, and sends the order email.",
+    connections=[
+        Connection(target=risk_scoring, kind=ConnectionType.calls),
+        Connection(target=payment_client, kind=ConnectionType.calls),
+    ],
+    docs=[_source_link("Checkout handler", "api/src/northwind_api/main.py")],
+)
+northwind_checkout_detail = Diagram(
+    name="Northwind Checkout Internals",
+    manifests=[checkout_handler, risk_scoring, payment_client],
+)
+
 northwind_api = Manifest(
     manifest_id="northwind-commerce/api",
     name="nwapi",
+    connections=[
+        Connection(
+            target="northwind_checkout_detail", kind=ConnectionType.contains_diagram
+        )
+    ],
     local_services=[
         LocalService(
             id="northwind-api",
