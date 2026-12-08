@@ -173,13 +173,37 @@ northwind_checkout_detail = Diagram(
     manifests=[checkout_handler, risk_scoring, payment_client],
 )
 
+catalog_products = Manifest(
+    name="Product Catalog",
+    classification=Classification.source,
+    description="An in-memory tuple of products supplies prices, inventory, and lead times.",
+    docs=[_source_link("Catalog records", "api/src/northwind_api/catalog.py")],
+)
+catalog_endpoint = Manifest(
+    name="Catalog Endpoint",
+    classification=Classification.rest,
+    description="GET /catalog validates each catalog record against ProductResponse and returns the list.",
+    connections=[Connection(target=catalog_products, kind=ConnectionType.pulls_from)],
+    docs=[
+        _source_link("Catalog handler", "api/src/northwind_api/main.py"),
+        _source_link("Product response schema", "api/src/northwind_api/schemas.py"),
+    ],
+)
+northwind_catalog_detail = Diagram(
+    name="Northwind Catalog Internals",
+    manifests=[catalog_endpoint, catalog_products],
+)
+
 northwind_api = Manifest(
     manifest_id="northwind-commerce/api",
     name="nwapi",
     connections=[
         Connection(
             target="northwind_checkout_detail", kind=ConnectionType.contains_diagram
-        )
+        ),
+        Connection(
+            target="northwind_catalog_detail", kind=ConnectionType.contains_diagram
+        ),
     ],
     local_services=[
         LocalService(
