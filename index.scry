@@ -2,13 +2,14 @@
 
 from scryr import (
     Classification,
-    Collector,
     CredentialRef,
     DeploymentTarget,
     Diagram,
     Forge,
     ForgeTask,
     ForgeTool,
+    GitHubDeliveryCollector,
+    JUnitCollector,
     Link,
     Manifest,
     MetricQuery,
@@ -16,7 +17,10 @@ from scryr import (
     PostHogSource,
     ProgrammingLanguage,
     PrometheusSource,
+    SARIFCollector,
     SecretRequirement,
+    SettingsCollector,
+    TrivyCollector,
     TrivySecurity,
     UpperLimit,
     Url,
@@ -147,7 +151,7 @@ northwind_api = Manifest(
     manifest_id="northwind-commerce/api",
     name="nwapi",
     classification=Classification.internal_api,
-    forges=[northwind_forge.name],
+    forges=[northwind_forge],
     description="FastAPI service that exposes product catalog, order, risk-control, and checkout workflows for the storefront.",
     languages=[ProgrammingLanguage.python],
     frameworks=[WebFramework.fastapi],
@@ -221,29 +225,25 @@ northwind_api = Manifest(
                 ),
             ],
         ),
-        Collector(
+        SettingsCollector(
             name="northwind-api-dotenv-example",
-            provider="settings",
             report_path="test-results/settings/api-dotenv-example.json",
             public_env_vars={"APP_ENV": "APP_ENV", "CORS_ORIGINS": "CORS_ORIGINS"},
         ),
-        Collector(
+        SettingsCollector(
             name="northwind-api-compose",
-            provider="settings",
             report_path="test-results/settings/api-compose.json",
             public_env_vars={"CORS_ORIGINS": "CORS_ORIGINS"},
         ),
-        Collector(name="northwind-api-delivery"),
-        Collector(
+        GitHubDeliveryCollector(name="northwind-api-delivery"),
+        JUnitCollector(
             name="northwind-api-tests",
-            provider="junit",
             label="Unit Tests",
             report_path="api/test-results/junit.xml",
         ),
-        Collector(name="northwind-api-security", provider="trivy"),
-        Collector(
+        TrivyCollector(name="northwind-api-security"),
+        TrivyCollector(
             name="northwind-api-base-image",
-            provider="trivy",
             report_path="test-results/security/api-image-trivy.json",
         ),
     ],
@@ -255,7 +255,7 @@ northwind_web = Manifest(
     name="northwind-web",
     classification=Classification.public_ui,
     tags=["frontend", "react", "vite", "b2b-storefront"],
-    forges=[northwind_forge.name],
+    forges=[northwind_forge],
     connections=[northwind_api],
     description="React/Vite B2B storefront for browsing Northwind products, building carts, and checking out through the API.",
     languages=[ProgrammingLanguage.typescript],
@@ -276,49 +276,42 @@ northwind_web = Manifest(
     ),
     security=TrivySecurity(report_path="test-results/security/web-trivy.json"),
     collectors=[
-        Collector(
+        SettingsCollector(
             name="northwind-web-dockerfile",
-            provider="settings",
             report_path="test-results/settings/web-dockerfile.json",
             public_env_vars={"VITE_API_URL": "VITE_API_URL"},
         ),
-        Collector(
+        SettingsCollector(
             name="northwind-web-dotenv-example",
-            provider="settings",
             report_path="test-results/settings/web-dotenv-example.json",
             public_env_vars={
                 "VITE_API_URL": "VITE_API_URL",
                 "VITE_APP_ENV": "VITE_APP_ENV",
             },
         ),
-        Collector(
+        SettingsCollector(
             name="northwind-web-compose",
-            provider="settings",
             report_path="test-results/settings/web-compose.json",
             public_env_vars={"VITE_API_URL": "VITE_API_URL"},
         ),
-        Collector(name="northwind-web-delivery"),
-        Collector(
+        GitHubDeliveryCollector(name="northwind-web-delivery"),
+        JUnitCollector(
             name="northwind-web-tests",
-            provider="junit",
             label="Unit Tests",
             report_path="web/test-results/junit.xml",
         ),
-        Collector(
+        JUnitCollector(
             name="northwind-web-playwright",
-            provider="junit",
             label="Playwright",
             report_path="web/test-results/playwright/junit.xml",
         ),
-        Collector(name="northwind-web-security", provider="trivy"),
-        Collector(
+        TrivyCollector(name="northwind-web-security"),
+        TrivyCollector(
             name="northwind-web-base-image",
-            provider="trivy",
             report_path="test-results/security/web-image-trivy.json",
         ),
-        Collector(
+        SARIFCollector(
             name="Grype",
-            provider="sarif",
             report_path="test-results/security/web-grype.sarif",
         ),
     ],
@@ -369,7 +362,7 @@ northwind_postgres = Manifest(
     ],
     classification=Classification.database,
     tags=["database", "postgres", "migrations", "orders"],
-    forges=[northwind_forge.name],
+    forges=[northwind_forge],
     connections=[northwind_api],
     description="PostgreSQL database for catalog, customer, and order state, managed through SQL migrations under api/migrations.",
     version=parse_version("16.0.0"),
@@ -421,16 +414,15 @@ northwind_redis = Manifest(
                 ),
             ],
         ),
-        Collector(
+        JUnitCollector(
             name="northwind-cache-tests",
-            provider="junit",
             label="Cache Demo",
             report_path="api/test-results/cache-demo.xml",
         ),
     ],
     classification=Classification.cache_store,
     tags=["cache", "redis", "session-state"],
-    forges=[northwind_forge.name],
+    forges=[northwind_forge],
     connections=[northwind_api],
     description="Redis cache used by the API for low-latency workflow and checkout support.",
     version=parse_version("7.0.0"),
@@ -444,16 +436,15 @@ stripe_integration = Manifest(
     manifest_id="northwind-commerce/payments",
     name="stripe-integration",
     collectors=[
-        Collector(
+        JUnitCollector(
             name="northwind-payments-tests",
-            provider="junit",
             label="Payments Demo",
             report_path="api/test-results/payments-demo.xml",
         )
     ],
     classification=Classification.public_api,
     tags=["payment", "stripe", "checkout", "risk-controls"],
-    forges=[northwind_forge.name],
+    forges=[northwind_forge],
     connections=[northwind_api],
     description="Stripe test-mode payment integration guarded by order velocity, high-value purchase, and expedited shipping risk controls.",
     deployments=[DeploymentTarget.unknown],
