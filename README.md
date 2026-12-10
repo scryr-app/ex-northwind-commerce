@@ -346,8 +346,9 @@ scryr collect northwind-api-tests --endpoint http://127.0.0.1:8000/graphql --git
 Collect each completed report even if its suite reported failures. CI also
 uploads the three reports as `api-test-results`, `web-test-results` and
 `web-playwright-results`. To reuse the cards in another project, declare one
-JUnit collector per report on the corresponding manifest, choose a unique
-collector name and label, and set its report path relative to `index.scry`.
+JUnit collector per report on the corresponding manifest. Set a unique
+`identifier` for `scryr collect`, a display `title`, and a `report_path`
+relative to `index.scry`.
 
 For automatic collection on pushes to main, set the repository variable
 `SCRYR_ENDPOINT` and pin `SCRYR_CLI_REF` to a full Scryr commit that includes
@@ -356,6 +357,27 @@ and the `SCRYR_TOKEN` secret. CI collects available reports even when a test
 job fails, using the SHA of the push that ran the tests. Push the diagram with
 that same SHA to view its results.
 
+
+### Compare Dev and Staging in Scryr
+
+The same Northwind diagram can be published for two deployment environments.
+Dev uses the opt-in Health demo with intentional failures, errors, and skips.
+Staging uses a fresh run of the regular API suite. Both runs are local.
+
+```sh
+mise run health:demo
+(cd api && uv run --locked --extra dev pytest tests --junitxml=test-results/staging-junit.xml)
+
+revision=$(git rev-parse HEAD)
+for environment in dev staging; do
+  SCRYR_DEPLOYMENT="$environment" scryr push --git-commit-sha "$revision"
+  SCRYR_DEPLOYMENT="$environment" scryr collect northwind-api-tests --git-commit-sha "$revision"
+done
+```
+
+Open **Northwind Commerce Diagram · Dev** in Map. Click **Compare environments**
+beside **Enlarge Card**, choose **Staging**, then click **Tests** to compare
+the `nwapi` results in both panes.
 
 ### Expanded local Health demo
 
