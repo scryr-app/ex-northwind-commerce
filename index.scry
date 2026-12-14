@@ -204,17 +204,17 @@ northwind_catalog_detail = Diagram(
 
 
 def _api_test_collector(environment: Environment) -> JUnitCollector:
-    """Compare the opt-in local demo outcomes with the regular staging test suite."""
-    if environment is Environment.STAGING:
-        return JUnitCollector(
-            identifier="northwind-api-tests",
-            title="Staging API tests",
-            report_path="api/test-results/staging-junit.xml",
-        )
+    """Select the local test evidence collected for this environment."""
+    title, filename = {
+        Environment.DEV: ("Unit Tests", "junit.xml"),
+        Environment.STAGING: ("Staging API tests", "staging-junit.xml"),
+        Environment.QA: ("QA API and domain tests", "qa-junit.xml"),
+        Environment.PROD: ("Production smoke contract tests", "prod-junit.xml"),
+    }[environment]
     return JUnitCollector(
         identifier="northwind-api-tests",
-        title="Unit Tests",
-        report_path="api/test-results/junit.xml",
+        title=title,
+        report_path=f"api/test-results/{filename}",
     )
 
 

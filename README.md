@@ -358,26 +358,42 @@ job fails, using the SHA of the push that ran the tests. Push the diagram with
 that same SHA to view its results.
 
 
-### Compare Dev and Staging in Scryr
+### Compare environments in Scryr
 
-The same Northwind diagram can be published for two deployment environments.
-Dev uses the opt-in Health demo with intentional failures, errors, and skips.
-Staging uses a fresh run of the regular API suite. Both runs are local.
+One Northwind manifest publishes the same diagram for Dev, Staging, QA, and
+Prod. Each environment collects a separate JUnit report for `nwapi`. All four
+reports come from local test runs. The Prod report covers liveness, catalog,
+and uptime-check contracts using local test fixtures.
+
+| Environment | API test evidence |
+| --- | --- |
+| Dev | Health demo with intentional failures, errors, and skips |
+| Staging | Full API test suite |
+| QA | API endpoint and domain behavior tests |
+| Prod | Liveness, catalog, and uptime smoke contract tests |
 
 ```sh
 mise run health:demo
-(cd api && uv run --locked --extra dev pytest tests --junitxml=test-results/staging-junit.xml)
+(
+  cd api
+  uv run --locked --extra dev pytest tests --junitxml=test-results/staging-junit.xml
+  uv run --locked --extra dev pytest tests/test_api.py tests/test_domain.py \
+    --junitxml=test-results/qa-junit.xml
+  uv run --locked --extra dev pytest tests/test_api.py::test_liveness_does_not_contact_dependencies \
+    tests/test_api.py::test_catalog_returns_products tests/test_uptime.py \
+    --junitxml=test-results/prod-junit.xml
+)
 
 revision=$(git rev-parse HEAD)
-for environment in dev staging; do
+for environment in dev staging qa prod; do
   SCRYR_DEPLOYMENT="$environment" scryr push --git-commit-sha "$revision"
   SCRYR_DEPLOYMENT="$environment" scryr collect northwind-api-tests --git-commit-sha "$revision"
 done
 ```
 
 Open **Northwind Commerce Diagram · Dev** in Map. Click **Compare environments**
-beside **Enlarge Card**, choose **Staging**, then click **Tests** to compare
-the `nwapi` results in both panes.
+beside **Enlarge Card**, choose Staging, QA, or Prod, then click **Tests** to
+compare the `nwapi` results in both panes.
 
 ### Expanded local Health demo
 
