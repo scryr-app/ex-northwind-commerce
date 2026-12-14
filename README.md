@@ -233,6 +233,19 @@ The sample surfaces five core manifests in `index.scry`:
 - `northwind-redis`
 - `stripe-integration`
 
+Open **Child Diagrams** on a block in Scryr Map to see its deployment:
+
+| Block | Child views |
+| --- | --- |
+| `nwapi` | Render and Kubernetes reference deployment, checkout internals, catalog internals |
+| `northwind-web` | Storefront hosting, React bundle, and API calls |
+| `northwind-postgres` | Compose container, initial migration, and tables |
+| `northwind-cache` | Redis container, API health probe, and telemetry |
+| `stripe-integration` | Risk checks, local payment stub, and Stripe API integration |
+
+The Kubernetes Service and pod illustrate an alternative API topology. The
+hosted demo uses the Render Docker service defined in `render.yaml`.
+
 ## Environment
 
 Copy `.env.example` to `.env`. Use `STRIPE_SECRET_KEY=sk_test_stub` to keep checkout fully local. Set a real Stripe test key only when you want the API to create live test-mode payment intents.
