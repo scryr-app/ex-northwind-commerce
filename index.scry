@@ -203,6 +203,83 @@ northwind_catalog_detail = Diagram(
 )
 
 
+hosted_api_server = Manifest(
+    title="Hosted Uvicorn Web Server",
+    classification=Classification.internal_api,
+    description="Runs FastAPI and serves the bundled React build from the same Docker image.",
+    frameworks=[WebFramework.fastapi],
+    docs=[_source_link("Container entry point", "Dockerfile")],
+)
+render_api_service = Manifest(
+    title="Render Web Service",
+    classification=Classification.public_api,
+    description="The hosted demo deploys one Docker service and checks /health/live.",
+    deployments=[DeploymentTarget.render],
+    connections=[Connection(target=hosted_api_server, kind=ConnectionType.calls)],
+    docs=[_source_link("Render service configuration", "render.yaml")],
+)
+
+api_reference_database = Manifest(
+    title="PostgreSQL Database",
+    classification=Classification.database,
+    description="A separate database for this reference topology. The Compose sample initializes products and orders from SQL.",
+    docs=[
+        _source_link("Local Compose database", "docker-compose.yml"),
+        _source_link("Database schema", "api/migrations/001_initial.sql"),
+    ],
+)
+api_reference_server = Manifest(
+    title="Uvicorn Web Server",
+    classification=Classification.internal_api,
+    description="Runs FastAPI inside the reference pod. The /health endpoint checks the configured Postgres connection.",
+    frameworks=[WebFramework.fastapi],
+    connections=[
+        Connection(
+            target=api_reference_database,
+            kind=ConnectionType.calls,
+            description="Checks Postgres with SELECT 1. Catalog responses still use the in-memory sample data.",
+        ),
+    ],
+    docs=[
+        _source_link(
+            "FastAPI routes and health checks", "api/src/northwind_api/main.py"
+        )
+    ],
+)
+api_reference_pod = Manifest(
+    title="Kubernetes API Pod",
+    description="Reference workload that would run the Northwind Docker image with the Uvicorn entry point.",
+    deployments=[DeploymentTarget.k8s_cluster],
+    connections=[
+        Connection(
+            target=api_reference_server,
+            kind=ConnectionType.depends_on,
+            description="The Uvicorn process runs inside the pod.",
+        ),
+    ],
+    docs=[_source_link("Northwind Docker image", "Dockerfile")],
+)
+api_reference_service = Manifest(
+    title="Kubernetes Service",
+    classification=Classification.network_gateway,
+    description="Reference entry point that would route HTTP traffic to the API pod.",
+    deployments=[DeploymentTarget.k8s_cluster],
+    connections=[Connection(target=api_reference_pod, kind=ConnectionType.calls)],
+)
+northwind_api_deployment = Diagram(
+    title="Northwind API Deployment",
+    description="The current Render service and a Kubernetes reference topology for the same API.",
+    manifests=[
+        render_api_service,
+        hosted_api_server,
+        api_reference_service,
+        api_reference_pod,
+        api_reference_server,
+        api_reference_database,
+    ],
+)
+
+
 def _api_test_collector(environment: Environment) -> JUnitCollector:
     """Select the local test evidence collected for this environment."""
     title, filename = {
@@ -224,6 +301,9 @@ northwind_api = Manifest(
     identifier="northwind-commerce/api",
     title="nwapi",
     connections=[
+        Connection(
+            target=northwind_api_deployment, kind=ConnectionType.contains_diagram
+        ),
         Connection(
             target=northwind_checkout_detail, kind=ConnectionType.contains_diagram
         ),
@@ -338,6 +418,54 @@ northwind_api = Manifest(
     ],
 )
 
+storefront_api_routes = Manifest(
+    title="Storefront API Routes",
+    classification=Classification.rest,
+    description="FastAPI exposes GET /catalog for browsing and POST /checkout for payment intents.",
+    docs=[_source_link("API routes", "api/src/northwind_api/main.py")],
+)
+storefront_api_client = Manifest(
+    title="Browser API Client",
+    classification=Classification.sdk,
+    description="Loads the catalog and submits checkout over HTTP using the configured API origin.",
+    connections=[Connection(target=storefront_api_routes, kind=ConnectionType.calls)],
+    docs=[_source_link("Storefront API client", "web/src/api.ts")],
+)
+storefront_bundle = Manifest(
+    title="React Storefront",
+    classification=Classification.web_ui,
+    description="Renders the catalog, cart, and checkout in the buyer's browser.",
+    connections=[Connection(target=storefront_api_client, kind=ConnectionType.calls)],
+    docs=[_source_link("Storefront application", "web/src/App.tsx")],
+)
+storefront_host = Manifest(
+    title="Storefront Web Server",
+    classification=Classification.public_api,
+    description="FastAPI serves the production assets on Render. Vite serves the storefront during local development.",
+    deployments=[DeploymentTarget.render],
+    connections=[
+        Connection(
+            target=storefront_bundle,
+            kind=ConnectionType.pushes_to,
+            description="Delivers HTML and JavaScript to the browser.",
+        ),
+    ],
+    docs=[
+        _source_link("Hosted image build", "Dockerfile"),
+        _source_link("Local Vite service", "docker-compose.yml"),
+    ],
+)
+northwind_storefront_deployment = Diagram(
+    title="Northwind Storefront Deployment",
+    manifests=[
+        storefront_host,
+        storefront_bundle,
+        storefront_api_client,
+        storefront_api_routes,
+    ],
+)
+
+
 northwind_web = Manifest(
     analytics=_NORTHWIND_ANALYTICS,
     identifier="northwind-commerce/web",
@@ -353,7 +481,12 @@ northwind_web = Manifest(
     classification=Classification.public_ui,
     tags=["frontend", "react", "vite", "b2b-storefront"],
     forges=[northwind_forge],
-    connections=[northwind_api],
+    connections=[
+        northwind_api,
+        Connection(
+            target=northwind_storefront_deployment, kind=ConnectionType.contains_diagram
+        ),
+    ],
     description="React/Vite B2B storefront for browsing Northwind products, building carts, and checking out through the API.",
     languages=[ProgrammingLanguage.typescript],
     deployments=_APP_DEPLOYMENTS,
@@ -414,6 +547,47 @@ northwind_web = Manifest(
     ],
 )
 
+postgres_products_table = Manifest(
+    title="Products Table",
+    classification=Classification.datastore,
+    description="Stores SKU, price, inventory, and lead time. The migration seeds three example products.",
+)
+postgres_orders_table = Manifest(
+    title="Orders Table",
+    classification=Classification.datastore,
+    description="Defines order totals, risk scores, and Stripe payment references for a persisted deployment.",
+)
+postgres_container = Manifest(
+    title="PostgreSQL 16 Container",
+    classification=Classification.database,
+    description="Docker Compose exposes Postgres on port 5432 and stores its files in the northwind-postgres volume.",
+    connections=[
+        Connection(
+            target=postgres_products_table, description="Hosts the products table."
+        ),
+        Connection(target=postgres_orders_table, description="Hosts the orders table."),
+    ],
+    docs=[_source_link("Postgres service and named volume", "docker-compose.yml")],
+)
+postgres_initial_migration = Manifest(
+    title="Initial SQL Migration",
+    classification=Classification.job_processor,
+    description="The Postgres image runs the mounted SQL during first initialization.",
+    connections=[Connection(target=postgres_container, kind=ConnectionType.pushes_to)],
+    docs=[_source_link("Initial migration", "api/migrations/001_initial.sql")],
+)
+northwind_postgres_deployment = Diagram(
+    title="Northwind PostgreSQL Deployment",
+    description="Local Compose database initialization and the schema defined by the sample.",
+    manifests=[
+        postgres_initial_migration,
+        postgres_container,
+        postgres_products_table,
+        postgres_orders_table,
+    ],
+)
+
+
 northwind_postgres = Manifest(
     identifier="northwind-commerce/postgres",
     title="northwind-postgres",
@@ -460,7 +634,12 @@ northwind_postgres = Manifest(
     classification=Classification.database,
     tags=["database", "postgres", "migrations", "orders"],
     forges=[northwind_forge],
-    connections=[northwind_api],
+    connections=[
+        northwind_api,
+        Connection(
+            target=northwind_postgres_deployment, kind=ConnectionType.contains_diagram
+        ),
+    ],
     description="PostgreSQL database for catalog, customer, and order state, managed through SQL migrations under api/migrations.",
     version=parse_version("16.0.0"),
     languages=[ProgrammingLanguage.sql],
@@ -471,6 +650,36 @@ northwind_postgres = Manifest(
     ],
     website=[Link(title="Source", http_url=_REPO_URL)],
 )
+
+redis_container = Manifest(
+    title="Redis 7 Container",
+    classification=Classification.cache_store,
+    description="Docker Compose exposes the local Redis instance on port 6379.",
+    docs=[_source_link("Redis service", "docker-compose.yml")],
+)
+redis_api_probe = Manifest(
+    title="FastAPI Redis Health Probe",
+    classification=Classification.rest,
+    description="The /health route uses REDIS_URL and issues PING to report cache availability.",
+    connections=[Connection(target=redis_container, kind=ConnectionType.calls)],
+    docs=[_source_link("Dependency health checks", "api/src/northwind_api/main.py")],
+)
+redis_telemetry = Manifest(
+    title="Redis Metrics Receiver",
+    classification=Classification.monitoring,
+    description="The local OpenTelemetry Collector scrapes Redis for memory, clients, commands, evictions, and uptime.",
+    connections=[Connection(target=redis_container, kind=ConnectionType.pulls_from)],
+    docs=[
+        _source_link(
+            "Local telemetry collector", "infra/monitoring/collector.local.yml"
+        )
+    ],
+)
+northwind_redis_deployment = Diagram(
+    title="Northwind Redis Deployment",
+    manifests=[redis_api_probe, redis_container, redis_telemetry],
+)
+
 
 northwind_redis = Manifest(
     identifier="northwind-commerce/cache",
@@ -520,7 +729,12 @@ northwind_redis = Manifest(
     classification=Classification.cache_store,
     tags=["cache", "redis", "session-state"],
     forges=[northwind_forge],
-    connections=[northwind_api],
+    connections=[
+        northwind_api,
+        Connection(
+            target=northwind_redis_deployment, kind=ConnectionType.contains_diagram
+        ),
+    ],
     description="Redis cache used by the API for low-latency workflow and checkout support.",
     version=parse_version("7.0.0"),
     languages=[ProgrammingLanguage.c],
@@ -528,6 +742,54 @@ northwind_redis = Manifest(
     owners="Commerce",
     website=[Link(title="Source", http_url=_REPO_URL)],
 )
+
+payment_stub = Manifest(
+    title="Local Payment Stub",
+    classification=Classification.sdk,
+    description="Returns a stub payment intent without a Stripe request. The hosted demo also uses this mode.",
+    docs=[_source_link("Hosted payment mode", "render.yaml")],
+)
+stripe_payment_endpoint = Manifest(
+    title="Stripe Payment Intents API",
+    classification=Classification.public_api,
+    description="Creates a Stripe payment intent when a provider key is configured.",
+    website=[
+        Link(
+            title="Stripe API",
+            http_url=Url("https://docs.stripe.com/api/payment_intents"),
+        )
+    ],
+)
+payment_intent_adapter = Manifest(
+    title="Payment Intent Adapter",
+    classification=Classification.sdk,
+    description="Uses the local stub by default or calls Stripe with the configured key.",
+    connections=[
+        Connection(target=payment_stub, kind=ConnectionType.calls),
+        Connection(target=stripe_payment_endpoint, kind=ConnectionType.calls),
+    ],
+    docs=[_source_link("Payment client", "api/src/northwind_api/stripe_client.py")],
+)
+payment_risk_gate = Manifest(
+    title="Checkout Risk Gate",
+    classification=Classification.internal_api,
+    description="Checkout scores the cart and rejects blocked orders before creating a payment intent.",
+    connections=[Connection(target=payment_intent_adapter, kind=ConnectionType.calls)],
+    docs=[
+        _source_link("Checkout handler", "api/src/northwind_api/main.py"),
+        _source_link("Risk scoring", "api/src/northwind_api/risk.py"),
+    ],
+)
+northwind_payments_deployment = Diagram(
+    title="Northwind Payments Integration",
+    manifests=[
+        payment_risk_gate,
+        payment_intent_adapter,
+        payment_stub,
+        stripe_payment_endpoint,
+    ],
+)
+
 
 stripe_integration = Manifest(
     identifier="northwind-commerce/payments",
@@ -542,7 +804,12 @@ stripe_integration = Manifest(
     classification=Classification.public_api,
     tags=["payment", "stripe", "checkout", "risk-controls"],
     forges=[northwind_forge],
-    connections=[northwind_api],
+    connections=[
+        northwind_api,
+        Connection(
+            target=northwind_payments_deployment, kind=ConnectionType.contains_diagram
+        ),
+    ],
     description="Stripe test-mode payment integration guarded by order velocity, high-value purchase, and expedited shipping risk controls.",
     deployments=[DeploymentTarget.unknown],
     owners="Commerce",
