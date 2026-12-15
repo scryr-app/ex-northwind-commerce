@@ -212,26 +212,16 @@ to `main`, and manual dispatch. See [local instructions](docs/testing.md).
 
 ## Core Manifests
 
-The sample surfaces five core manifests in `index.scry`:
+`index.scry` exports the parent and child diagrams built in `northwind_map.py`.
+The parent shows the storefront, API, Postgres, Redis, and payments. Open
+**Child Diagrams** on a block for a small view of its deployment or request
+flow. The API deployment child shows a reference Kubernetes pod, the Uvicorn
+web server, and Postgres. The hosted demo runs on Render.
 
-- `northwind-web`
-- `northwind-api`
-- `northwind-postgres`
-- `northwind-redis`
-- `stripe-integration`
-
-Open **Child Diagrams** on a block in Scryr Map to see its deployment:
-
-| Block | Child views |
-| --- | --- |
-| `nwapi` | Render and Kubernetes reference deployment, checkout internals, catalog internals |
-| `northwind-web` | Storefront hosting, React bundle, and API calls |
-| `northwind-postgres` | Compose container, initial migration, and tables |
-| `northwind-cache` | Redis container, API health probe, and telemetry |
-| `stripe-integration` | Risk checks, local payment stub, and Stripe API integration |
-
-The Kubernetes Service and pod illustrate an alternative API topology. The
-hosted demo uses the Render Docker service defined in `render.yaml`.
+Treat the local parent diagram as ready once it shows current test and
+vulnerability reports plus live samples in the API, Postgres, and Redis
+Metrics cards. The **scryr-northwind-evidence** skill covers startup,
+collection, and verification.
 
 ## Environment
 
@@ -404,7 +394,8 @@ for environment in dev staging qa prod; do
 done
 ```
 
-Open **Northwind Commerce Diagram · Dev** in Map. Click **Compare environments**
+Open **Northwind Commerce Diagram · Dev** in Map. The `nwapi` Info card shows
+the selected environment. Click **Compare environments**
 beside **Enlarge Card**, choose Staging, QA, or Prod, then click **Tests** to
 compare the `nwapi` results in both panes.
 
