@@ -193,14 +193,23 @@ scryr push --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
 scryr collect --watch --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
 ```
 
-The Metrics cards on `nwapi`, `northwind-postgres`, and `northwind-cache`
-show 15-minute windows. Visit the storefront or request
+The three Metrics cards refresh from Prometheus each minute and show
+15-minute windows sampled every 15 seconds. Visit the storefront or request
 `http://127.0.0.1:8001/catalog` across multiple API export intervals to
 populate the latency and rate graphs. PostgreSQL and Redis report independently
 of API traffic.
 
-## Integration Tests
+| Block | Live metrics |
+| --- | --- |
+| `nwapi` | Catalog p50, p95, and p99 latency, request rate and count, HTTP 4xx and 5xx percentages |
+| `northwind-postgres` | Database size, database backends, commit and rollback rates, disk block reads |
+| `northwind-cache` | Allocated memory, connected clients, command rate, key eviction rate, uptime |
 
+Set `NORTHWIND_POSTGRES_MONITOR_PASSWORD` before running `mise run metrics:up`
+if you changed the sample PostgreSQL password. To stop local telemetry, run
+`docker compose -f docker-compose.metrics.yml down`.
+
+## Integration Tests
 
 The [integration suite](tests/integration/test_hosted_app.py) exercises the shipped
 frontend/API over HTTP, with real Postgres and Redis connections and with both
@@ -214,9 +223,18 @@ to `main`, and manual dispatch. See [local instructions](docs/testing.md).
 
 `index.scry` exports the parent and child diagrams built in `northwind_map.py`.
 The parent shows the storefront, API, Postgres, Redis, and payments. Open
-**Child Diagrams** on a block for a small view of its deployment or request
-flow. The API deployment child shows a reference Kubernetes pod, the Uvicorn
-web server, and Postgres. The hosted demo runs on Render.
+**Child Diagrams** on a block in Scryr Map to see its deployment or request flow.
+
+| Block | Child views |
+| --- | --- |
+| `nwapi` | Render and Kubernetes reference deployment, checkout internals, catalog internals |
+| `northwind-web` | Storefront hosting, React bundle, and API calls |
+| `northwind-postgres` | Compose container, initial migration, and tables |
+| `northwind-cache` | Redis container, API health probe, and telemetry |
+| `stripe-integration` | Risk checks, local payment stub, and Stripe API integration |
+
+The Kubernetes Service and pod illustrate an alternative API topology. The
+hosted demo uses the Render Docker service defined in `render.yaml`.
 
 Treat the local parent diagram as ready once it shows current test and
 vulnerability reports plus live samples in the API, Postgres, and Redis
