@@ -181,16 +181,16 @@ SCRYR_LOCAL_RUNTIME_MANIFESTS=/path/to/ex-northwind-commerce/index.scry \
   mise run contribute:oss:runtime
 ```
 
-Upload Northwind from its checkout with a Scryr CLI that supports Runtime and
-Metrics. Then start the API from the `nwapi` Runtime card and the storefront
+Publish the Local environment with a Scryr CLI that supports `SCRYR_DEPLOYMENT=local`.
+Open **Northwind Commerce Diagram · Local** and start the API from the `nwapi` Runtime card and the storefront
 from the `northwind-web` Runtime card. The API uses port 8001 so it can run
 alongside Scryr's API on port 8000. Install the storefront's dependencies with
 `npm --prefix web ci` before starting it.
 
 ```bash
 revision=$(git rev-parse HEAD)
-scryr push --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
-scryr collect --watch --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
+SCRYR_DEPLOYMENT=local scryr push --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
+SCRYR_DEPLOYMENT=local scryr collect --watch --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
 ```
 
 The three Metrics cards refresh from Prometheus each minute and show
@@ -385,13 +385,14 @@ that same SHA to view its results.
 
 ### Compare environments in Scryr
 
-One Northwind manifest publishes the same diagram for Dev, Staging, QA, and
-Prod. Each environment collects a separate JUnit report for `nwapi`. All four
-reports come from local test runs. The Prod report covers liveness, catalog,
+One Northwind manifest publishes the same diagram for Local, Dev, Staging, QA,
+and Prod. Local and Dev use the same demo test input with separate histories.
+All reports come from local test runs. The Prod report covers liveness, catalog,
 and uptime-check contracts using local test fixtures.
 
 | Environment | API test evidence |
 | --- | --- |
+| Local | Workstation Runtime controls and the health demo |
 | Dev | Health demo with intentional failures, errors, and skips |
 | Staging | Full API test suite |
 | QA | API endpoint and domain behavior tests |
@@ -410,7 +411,7 @@ mise run health:demo
 )
 
 revision=$(git rev-parse HEAD)
-for environment in dev staging qa prod; do
+for environment in local dev staging qa prod; do
   SCRYR_DEPLOYMENT="$environment" scryr push --git-commit-sha "$revision"
   SCRYR_DEPLOYMENT="$environment" scryr collect northwind-api-tests --git-commit-sha "$revision"
 done
@@ -418,7 +419,7 @@ done
 
 Open **Northwind Commerce Diagram · Dev** in Map. The `nwapi` Info card shows
 the selected environment. Click **Compare environments**
-beside **Enlarge Card**, choose Staging, QA, or Prod, then click **Tests** to
+beside **Enlarge Card**, choose Local, Staging, QA, or Prod, then click **Tests** to
 compare the `nwapi` results in both panes.
 
 ### Expanded local Health demo

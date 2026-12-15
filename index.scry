@@ -46,6 +46,7 @@ from northwind_map import (
 # SCRYR_DEPLOYMENT selects the environment and its API test report.
 environment = current_environment()
 environment_name, suite_title, report_file = {
+    Environment.LOCAL: ("Local", "Local API tests", "junit.xml"),
     Environment.DEV: ("Dev", "Unit Tests", "junit.xml"),
     Environment.STAGING: ("Staging", "Staging API tests", "staging-junit.xml"),
     Environment.QA: ("QA", "QA API and domain tests", "qa-junit.xml"),
