@@ -221,7 +221,11 @@ to `main`, and manual dispatch. See [local instructions](docs/testing.md).
 
 ## Core Manifests
 
-`index.scry` exports the parent and child diagrams built in `northwind_map.py`.
+Edit `index.scry` to change the environments, blocks, connections, and diagrams.
+The table at the top selects an API test suite and report for each value of
+`SCRYR_DEPLOYMENT`. The file also declares the Forge, Runtime services, and
+collectors. `northwind_map.py` supplies the Prometheus and PostHog queries.
+
 The parent shows the storefront, API, Postgres, Redis, and payments. Open
 **Child Diagrams** on a block in Scryr Map to see its deployment or request flow.
 
