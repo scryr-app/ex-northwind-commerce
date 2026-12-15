@@ -161,45 +161,43 @@ send, so its charts can remain empty even when custom events are arriving.
 See [product analytics](docs/product-analytics.md) for the event definitions,
 Render build-time configuration, and free-plan usage.
 
-### Live metrics in Scryr
+### Runtime and Metrics in local Scryr
 
-From the repository root, start Docker Desktop and make sure `mise` and `uv` are installed.
-Start the existing PostgreSQL and Redis services and the local telemetry backend:
+With Docker running, prepare the database services and Prometheus from the
+Northwind checkout:
 
 ```bash
 test -f .env || cp .env.example .env
-docker compose up -d postgres redis
+docker compose up --wait postgres redis
 mise run metrics:up
 ```
 
-Start the instrumented API in a separate terminal:
+In the Scryr checkout, start the local Runtime runner with the Northwind
+manifest registered. Restart the runner with this setting after editing the
+service declarations.
 
 ```bash
-mise run metrics:api
+SCRYR_LOCAL_RUNTIME_MANIFESTS=/path/to/ex-northwind-commerce/index.scry \
+  mise run contribute:oss:runtime
 ```
 
-The instrumented API listens at **127.0.0.1:8002** and exports OpenTelemetry data
-once a minute. The OpenTelemetry Collector reads the PostgreSQL statistics
-views and Redis INFO every 15 seconds, then sends measurements to the local
-Prometheus at **127.0.0.1:19090**. It uses the two databases' local development
-settings. Set `NORTHWIND_POSTGRES_MONITOR_PASSWORD` before starting the Collector
-if you changed the sample PostgreSQL password.
-
-Open [the catalog](http://127.0.0.1:8002/catalog) to generate ordinary API
-traffic. Rate and latency graphs need traffic across at least two API export
-intervals. The PostgreSQL and Redis graphs update independently of API traffic.
-
-Run a [Scryr build with Metrics support](https://github.com/scryr-app/scryr-dev/issues/176) on port 8000,
-then use its CLI to upload the diagram and start the scheduled collectors:
+Upload Northwind from its checkout with a Scryr CLI that supports Runtime and
+Metrics. Then start the API from the `nwapi` Runtime card and the storefront
+from the `northwind-web` Runtime card. The API uses port 8001 so it can run
+alongside Scryr's API on port 8000. Install the storefront's dependencies with
+`npm --prefix web ci` before starting it.
 
 ```bash
 revision=$(git rev-parse HEAD)
 scryr push --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
-scryr collect --watch --endpoint http://127.0.0.1:8000/graphql
+scryr collect --watch --endpoint http://127.0.0.1:8000/graphql --git-commit-sha "$revision"
 ```
 
 The three Metrics cards refresh from Prometheus each minute and show
-15-minute windows sampled every 15 seconds.
+15-minute windows sampled every 15 seconds. Visit the storefront or request
+`http://127.0.0.1:8001/catalog` across multiple API export intervals to
+populate the latency and rate graphs. PostgreSQL and Redis report independently
+of API traffic.
 
 | Block | Live metrics |
 | --- | --- |
@@ -207,10 +205,8 @@ The three Metrics cards refresh from Prometheus each minute and show
 | `northwind-postgres` | Database size, database backends, commit and rollback rates, disk block reads |
 | `northwind-cache` | Allocated memory, connected clients, command rate, key eviction rate, uptime |
 
-PostgreSQL and Redis counters include work from monitoring connections.
-Catalog requests exercise the API's read-only catalog route.
-
-To stop the metrics services, interrupt `metrics:api` and run
+Set `NORTHWIND_POSTGRES_MONITOR_PASSWORD` before running `mise run metrics:up`
+if you changed the sample PostgreSQL password. To stop local telemetry, run
 `docker compose -f docker-compose.metrics.yml down`.
 
 ## Integration Tests
@@ -225,15 +221,9 @@ to `main`, and manual dispatch. See [local instructions](docs/testing.md).
 
 ## Core Manifests
 
-The sample surfaces five core manifests in `index.scry`:
-
-- `northwind-web`
-- `northwind-api`
-- `northwind-postgres`
-- `northwind-redis`
-- `stripe-integration`
-
-Open **Child Diagrams** on a block in Scryr Map to see its deployment:
+`index.scry` exports the parent and child diagrams built in `northwind_map.py`.
+The parent shows the storefront, API, Postgres, Redis, and payments. Open
+**Child Diagrams** on a block in Scryr Map to see its deployment or request flow.
 
 | Block | Child views |
 | --- | --- |
@@ -245,6 +235,11 @@ Open **Child Diagrams** on a block in Scryr Map to see its deployment:
 
 The Kubernetes Service and pod illustrate an alternative API topology. The
 hosted demo uses the Render Docker service defined in `render.yaml`.
+
+Treat the local parent diagram as ready once it shows current test and
+vulnerability reports plus live samples in the API, Postgres, and Redis
+Metrics cards. The **scryr-northwind-evidence** skill covers startup,
+collection, and verification.
 
 ## Environment
 
@@ -372,8 +367,9 @@ scryr collect northwind-api-tests --endpoint http://127.0.0.1:8000/graphql --git
 Collect each completed report even if its suite reported failures. CI also
 uploads the three reports as `api-test-results`, `web-test-results` and
 `web-playwright-results`. To reuse the cards in another project, declare one
-JUnit collector per report on the corresponding manifest, choose a unique
-collector name and label, and set its report path relative to `index.scry`.
+JUnit collector per report on the corresponding manifest. Set a unique
+`identifier` for `scryr collect`, a display `title`, and a `report_path`
+relative to `index.scry`.
 
 For automatic collection on pushes to main, set the repository variable
 `SCRYR_ENDPOINT` and pin `SCRYR_CLI_REF` to a full Scryr commit that includes
