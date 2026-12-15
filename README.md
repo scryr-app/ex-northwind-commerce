@@ -383,6 +383,44 @@ job fails, using the SHA of the push that ran the tests. Push the diagram with
 that same SHA to view its results.
 
 
+### Compare environments in Scryr
+
+One Northwind manifest publishes the same diagram for Dev, Staging, QA, and
+Prod. Each environment collects a separate JUnit report for `nwapi`. All four
+reports come from local test runs. The Prod report covers liveness, catalog,
+and uptime-check contracts using local test fixtures.
+
+| Environment | API test evidence |
+| --- | --- |
+| Dev | Health demo with intentional failures, errors, and skips |
+| Staging | Full API test suite |
+| QA | API endpoint and domain behavior tests |
+| Prod | Liveness, catalog, and uptime smoke contract tests |
+
+```sh
+mise run health:demo
+(
+  cd api
+  uv run --locked --extra dev pytest tests --junitxml=test-results/staging-junit.xml
+  uv run --locked --extra dev pytest tests/test_api.py tests/test_domain.py \
+    --junitxml=test-results/qa-junit.xml
+  uv run --locked --extra dev pytest tests/test_api.py::test_liveness_does_not_contact_dependencies \
+    tests/test_api.py::test_catalog_returns_products tests/test_uptime.py \
+    --junitxml=test-results/prod-junit.xml
+)
+
+revision=$(git rev-parse HEAD)
+for environment in dev staging qa prod; do
+  SCRYR_DEPLOYMENT="$environment" scryr push --git-commit-sha "$revision"
+  SCRYR_DEPLOYMENT="$environment" scryr collect northwind-api-tests --git-commit-sha "$revision"
+done
+```
+
+Open **Northwind Commerce Diagram · Dev** in Map. The `nwapi` Info card shows
+the selected environment. Click **Compare environments**
+beside **Enlarge Card**, choose Staging, QA, or Prod, then click **Tests** to
+compare the `nwapi` results in both panes.
+
 ### Expanded local Health demo
 
 Run `mise run health:demo` from the repository root to regenerate the API,

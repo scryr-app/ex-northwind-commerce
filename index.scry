@@ -7,6 +7,7 @@ from scryr import (
     CredentialRef,
     DeploymentTarget,
     Diagram,
+    Environment,
     Forge,
     ForgeTask,
     ForgeTool,
@@ -27,6 +28,7 @@ from scryr import (
     UpperLimit,
     Url,
     WebFramework,
+    current_environment,
     parse_version,
 )
 from scryr.delivery import (
@@ -277,6 +279,26 @@ northwind_api_deployment = Diagram(
 )
 
 
+def _api_test_collector(environment: Environment) -> JUnitCollector:
+    """Select the local test evidence collected for this environment."""
+    title, filename = {
+        Environment.DEV: ("Unit Tests", "junit.xml"),
+        Environment.STAGING: ("Staging API tests", "staging-junit.xml"),
+        Environment.QA: ("QA API and domain tests", "qa-junit.xml"),
+        Environment.PROD: ("Production smoke contract tests", "prod-junit.xml"),
+    }[environment]
+    return JUnitCollector(
+        identifier="northwind-api-tests",
+        title=title,
+        report_path=f"api/test-results/{filename}",
+    )
+
+
+_environment = current_environment()
+_environment_name = (
+    "QA" if _environment == Environment.QA else _environment.value.title()
+)
+
 northwind_api = Manifest(
     identifier="northwind-commerce/api",
     title="nwapi",
@@ -293,7 +315,10 @@ northwind_api = Manifest(
     ],
     classification=Classification.internal_api,
     forges=[northwind_forge],
-    description="FastAPI service that exposes product catalog, order, risk-control, and checkout workflows for the storefront.",
+    description=(
+        f"{_environment_name} · FastAPI service for the storefront’s product catalog, "
+        "orders, risk controls, and checkout."
+    ),
     languages=[ProgrammingLanguage.python],
     frameworks=[WebFramework.fastapi],
     deployments=_APP_DEPLOYMENTS,
@@ -381,11 +406,7 @@ northwind_api = Manifest(
             public_env_vars={"CORS_ORIGINS": "CORS_ORIGINS"},
         ),
         GitHubDeliveryCollector(identifier="northwind-api-delivery"),
-        JUnitCollector(
-            identifier="northwind-api-tests",
-            title="Unit Tests",
-            report_path="api/test-results/junit.xml",
-        ),
+        _api_test_collector(_environment),
         TrivyCollector(identifier="northwind-api-security"),
         TrivyCollector(
             identifier="northwind-api-base-image",
@@ -447,7 +468,6 @@ northwind_web = Manifest(
     identifier="northwind-commerce/web",
     title="northwind-web",
     classification=Classification.public_ui,
-    tags=["frontend", "react", "vite", "b2b-storefront"],
     forges=[northwind_forge],
     connections=[
         northwind_api,
@@ -600,7 +620,6 @@ northwind_postgres = Manifest(
         ),
     ],
     classification=Classification.database,
-    tags=["database", "postgres", "migrations", "orders"],
     forges=[northwind_forge],
     connections=[
         northwind_api,
@@ -695,7 +714,6 @@ northwind_redis = Manifest(
         ),
     ],
     classification=Classification.cache_store,
-    tags=["cache", "redis", "session-state"],
     forges=[northwind_forge],
     connections=[
         northwind_api,
@@ -770,7 +788,6 @@ stripe_integration = Manifest(
         )
     ],
     classification=Classification.public_api,
-    tags=["payment", "stripe", "checkout", "risk-controls"],
     forges=[northwind_forge],
     connections=[
         northwind_api,
