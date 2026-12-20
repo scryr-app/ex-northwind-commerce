@@ -92,3 +92,32 @@ Run the fast contract tests without launching guests.
 ```sh
 PYTHONPATH="$SCRYR_TRIAL/manifest/scryr/src" "$SCRYR_TRIAL/manifest/.venv/bin/python" ci/test_pipeline.py
 ```
+
+## Compare saved trials
+
+Run the same 24-job suite with the same image and Trivy database. For
+each run, save stdout to `<mode>.json` and stderr to `<mode>.log`. A
+nonzero exit with JUnit failures still has a report to compare.
+
+* Use an empty cache for `cold` and keep it for `warm`.
+* For `css`, change only a visible rule in `web/src/styles.css` in a
+  disposable copy. Use the same result cache, then discard the edit.
+* For `corrupt`, copy the warm cache to a separate directory and point
+  `SCRYR_JOB_CACHE` at the copy. In the copy, look up the
+  `build_storefront-1` job key from the cold log. Its index file contains
+  `result.sha256`. Change the bytes of `blobs/<sha256>/index.html` in
+  the copy. Expect one rebuild and reuse of the byte-identical web package.
+
+The comparison checks both saved plans, case names and outcomes, the exact
+cache hits, guest counts and removal events. It requires an empty BoxLite
+inventory after each run. The corruption trial is specific to BoxLite.
+The comparison can pass when both release gates report the same failures.
+
+```sh
+python3 ci/compare_trials.py \
+  "$HOME/Github/ex-northwind-commerce/.scryr/northwind-ci/cache-trial" \
+  .scryr/northwind-ci
+```
+
+The first directory contains SmolVM's `verified-plan.json` and the first
+three trial pairs. The second contains BoxLite's `plan.json` and all four.
