@@ -84,11 +84,11 @@ jobs:
           python ci/run.py --build-image
           tar -tf .scryr/northwind-ci/northwind.tar index.json oci-layout
       - name: Prepare the offline scan database
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.76.2 -R aquasecurity/trivy \
-            -p trivy_0.76.2_Linux-64bit.tar.gz -p trivy_0.76.2_checksums.txt
+          release=https://github.com/aquasecurity/trivy/releases/download/v0.76.2
+          for asset in trivy_0.76.2_Linux-64bit.tar.gz trivy_0.76.2_checksums.txt; do
+            curl --fail --silent --show-error --location --retry 3 -O "$release/$asset"
+          done
           grep ' trivy_0.76.2_Linux-64bit.tar.gz$' trivy_0.76.2_checksums.txt | sha256sum -c -
           tar -xzf trivy_0.76.2_Linux-64bit.tar.gz trivy
           sudo install -m 755 trivy /usr/local/bin/trivy
