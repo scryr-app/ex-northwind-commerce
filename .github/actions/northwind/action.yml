@@ -16,7 +16,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: result
-        key: northwind-native-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('ci/native.py', '.github/actions/northwind/action.yml') }}-${{ inputs.cache-inputs }}
+        key: northwind-native-sdk-trial-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('ci/native.py', '.github/actions/northwind/action.yml') }}-${{ inputs.cache-inputs }}
     - uses: actions/setup-python@v6
       if: steps.reuse.outputs.cache-hit != 'true'
       with:
