@@ -8,14 +8,14 @@ Northwind diagram and GitHub workflows remain independent.
 ## Run on Apple Silicon
 
 Use the Scryr SmolVM trial checkout with its Python 3.14 manifest environment,
-release CLI, SmolVM 1.42.0 and local Docker image `scryr-smolvm:228`. See
-`trials/smolvm/README.md` in that checkout for the base worker setup. The
+release CLI, the SmolVM 1.42.0 Rust SDK worker and local Docker image `scryr-smolvm:228`. See
+`trials/smolvm/sdk/README.md` in that checkout to build and set `SCRYR_SMOLVM_WORKER`. The
 released Scryr CLI does not have this experimental job interface.
 
 Run from the Northwind repository root. Set the absolute trial path for your machine.
 
 ```sh
-export SCRYR_TRIAL="$HOME/Github/scryr-dev/.cache/issue-228-smolvm"
+export SCRYR_TRIAL="$HOME/Github/scryr-dev/.cache/issue-229-boxlite-bakeoff"
 mise run ci:microvm -- --plan
 mise run ci:microvm -- --build-image
 mise exec github:aquasecurity/trivy@0.76.2 -- trivy image --download-db-only

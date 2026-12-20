@@ -8,12 +8,78 @@ on:
 permissions:
   contents: read
 
+env:
+  SCRYR_REF: 54095355388bf281e5195446e5be52c457181d25
+
 jobs:
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: scryr-app/scryr-dev
+          ref: ${{ env.SCRYR_REF }}
+          persist-credentials: false
+      - uses: actions/cache@v5
+        id: worker
+        with:
+          key: northwind-smol-sdk-linux-amd64-${{ hashFiles('trials/smolvm/sdk/**') }}
+          path: scryr-smol-worker
+      - name: Build the Rust SDK host
+        if: steps.worker.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          bash trials/smolvm/sdk/build.sh "$PWD"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sdk-worker
+          path: scryr-smol-worker
+          retention-days: 2
+
+  cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      SCRYR_TRIAL: ${{ github.workspace }}/scryr-trial
+      SCRYR_CLI: ${{ github.workspace }}/scryr-trial/crystal/target/release/scryr
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: scryr-app/scryr-dev
+          ref: ${{ env.SCRYR_REF }}
+          path: scryr-trial
+          persist-credentials: false
+      - uses: actions/cache/restore@v5
+        id: cli
+        with:
+          path: ${{ env.SCRYR_CLI }}
+          key: scryr-linux-amd64-release-boxlite-${{ env.SCRYR_REF }}
+      - name: Build the optimized Scryr CLI
+        if: steps.cli.outputs.cache-hit != 'true'
+        working-directory: scryr-trial
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libseccomp-dev
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 build --locked --release --manifest-path crystal/Cargo.toml \
+            -p crystal-cli --features boxlite-bakeoff --bin scryr
+      - uses: actions/cache/save@v5
+        if: steps.cli.outputs.cache-hit != 'true'
+        with:
+          path: ${{ env.SCRYR_CLI }}
+          key: ${{ steps.cli.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: scryr-release
+          path: ${{ env.SCRYR_CLI }}
+          retention-days: 2
+
   benchmark:
+    needs: [sdk, cli]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      SCRYR_REF: fa53748535bd1096e051987257c600906f1518bb
       SCRYR_TRIAL: ${{ github.workspace }}/scryr-trial
       SCRYR_CLI: ${{ github.workspace }}/scryr-trial/crystal/target/release/scryr
       PYTHONPATH: ${{ github.workspace }}/scryr-trial/manifest/scryr/src
@@ -44,26 +110,12 @@ jobs:
         run: |
           python -m pip install 'pydantic>=2.12.3,<3'
           python ci/test_pipeline.py
-      - uses: actions/cache/restore@v5
-        id: cli
+      - uses: actions/download-artifact@v7
         with:
-          path: ${{ env.SCRYR_CLI }}
-          key: scryr-linux-amd64-release-boxlite-${{ env.SCRYR_REF }}
-      - name: Build the optimized Scryr CLI
-        if: steps.cli.outputs.cache-hit != 'true'
-        working-directory: scryr-trial
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y protobuf-compiler libseccomp-dev
-          rustup toolchain install 1.100.1 --profile minimal
-          cargo +1.100.1 build --locked --release --manifest-path crystal/Cargo.toml \
-            -p crystal-cli --features boxlite-bakeoff --bin scryr
-      - uses: actions/cache/save@v5
-        if: steps.cli.outputs.cache-hit != 'true'
-        with:
-          path: ${{ env.SCRYR_CLI }}
-          key: ${{ steps.cli.outputs.cache-primary-key }}
-      - name: Install the pinned SmolVM distribution
+          name: scryr-release
+          path: scryr-trial/crystal/target/release
+      - run: chmod +x "$SCRYR_CLI"
+      - name: Extract only the pinned runtime assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -71,9 +123,20 @@ jobs:
           release=smolvm-1.42.0-linux-x86_64
           gh release download v1.42.0 -R smol-machines/smolvm -p "$release.tar.gz" -p checksums.sha256
           grep -F " $release.tar.gz" checksums.sha256 | sha256sum -c -
-          tar -xzf "$release.tar.gz"
-          "$RUNNER_TEMP/$release/smolvm" --version
-          echo "$RUNNER_TEMP/$release" >> "$GITHUB_PATH"
+          mkdir -p sdk
+          tar -xzf "$release.tar.gz" --strip-components=1 -C sdk --wildcards \
+            '*/lib/*' '*/agent-rootfs/*' '*/storage-template.ext4*' '*/overlay-*.ext4*'
+          echo "SCRYR_SMOLVM_WORKER=$RUNNER_TEMP/sdk/scryr-smol-worker" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v7
+        with:
+          name: sdk-worker
+          path: ${{ runner.temp }}/sdk
+      - name: Verify SDK-only environment
+        run: |
+          chmod +x "$SCRYR_SMOLVM_WORKER"
+          test -d "$RUNNER_TEMP/sdk/agent-rootfs"
+          test ! -e "$RUNNER_TEMP/sdk/smolvm"
+          if command -v smolvm; then exit 1; fi
       - uses: docker/setup-docker-action@v4
         with:
           daemon-config: |
