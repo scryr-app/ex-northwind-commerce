@@ -219,6 +219,10 @@ inventory errors, frontend assets, CORS, and health reporting.
 [Integration tests](.github/workflows/integration.yml) run on pull requests, pushes
 to `main`, and manual dispatch. See [local instructions](docs/testing.md).
 
+The optional [microVM release rehearsal](ci/README.md) runs 24 typed Scryr jobs
+against the same app, including packaged HTTP tests, dependency outages,
+Chromium, migration checks, release gates and a disposable HTTPS preview.
+
 ## Core Manifests
 
 Edit `index.scry` to change the environments, blocks, connections, and diagrams.

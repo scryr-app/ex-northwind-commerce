@@ -201,3 +201,17 @@ run = "APP_ENV=local OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:14318 OTEL_EXP
 description = "Run the storefront against the local metrics API"
 dir = "{{config_root}}/web"
 run = "VITE_API_URL=http://127.0.0.1:8001 npm run dev -- --host 127.0.0.1 --port 5173 --strictPort"
+
+[tasks."ci:microvm"]
+description = "Plan, build or run the Northwind Scryr microVM release rehearsal"
+dir = "{{config_root}}"
+tools = { "github:aquasecurity/trivy" = "0.76.2" }
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+trial="${SCRYR_TRIAL:?Set SCRYR_TRIAL to the Scryr jobs worktree. See ci/README.md}"
+export PYTHONPATH="$trial/manifest/scryr/src"
+export SCRYR_CLI="${SCRYR_CLI:-$trial/crystal/target/release/scryr}"
+export PATH="$trial/.cache/trial/smolvm-1.42.0-darwin-arm64:$PATH"
+exec "$trial/manifest/.venv/bin/python" ci/run.py "$@"
+'''

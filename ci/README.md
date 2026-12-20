@@ -1,0 +1,78 @@
+# Northwind microVM release rehearsal
+
+[The graph](index.scry#L670) defines 24 jobs for the experimental Scryr jobs SDK.
+It runs locally and returns one JUnit observation as JSON. It never pushes the
+diagram, submits reports, deploys to Render or contacts Stripe. The regular
+Northwind diagram and GitHub workflows remain independent.
+
+## Run on Apple Silicon
+
+Use the Scryr SmolVM trial checkout with its Python 3.14 manifest environment,
+release CLI, SmolVM 1.42.0 and local Docker image `scryr-smolvm:228`. See
+`trials/smolvm/README.md` in that checkout for the base worker setup. The
+released Scryr CLI does not have this experimental job interface.
+
+Run from the Northwind repository root. Set the absolute trial path for your machine.
+
+```sh
+export SCRYR_TRIAL="$HOME/Github/scryr-dev/.cache/issue-228-smolvm"
+mise run ci:microvm -- --plan
+mise run ci:microvm -- --build-image
+mise exec github:aquasecurity/trivy@0.76.2 -- trivy image --download-db-only
+mise run ci:microvm > .scryr/northwind-ci/report.json
+```
+
+The image build needs Docker and network access. Repeat it after changing either
+dependency manifest, lockfile or worker recipe. A matching archive already under
+`.scryr/northwind-ci/` can be reused. Refresh the local Trivy DB before comparing
+candidates, then keep it fixed across paired trials. Capture the manifest, commit,
+image digest and scan database date alongside results.
+
+The runner snapshots the current working files, including uncommitted edits.
+It labels the dry run with the checkout's HEAD. Use a clean commit for published
+comparisons. To inspect a failing run, read the JSON even when the CLI exits
+nonzero. A failed assertion retains evidence. An infrastructure error may leave
+no report. VM lifecycle and cache events are on stderr.
+
+## What runs
+
+* The worker recipe installs web and API dependencies from both lockfiles.
+  Two guest jobs verify the installed dependencies and exact inputs. The build
+  jobs produce a Vite bundle and a Python wheel. An independent PostgreSQL 15
+  job applies the migration twice and checks seed data. Two jobs package the
+  deployable outputs.
+* The test branches run TypeScript, Ruff, Vitest, four pytest suites and
+  Chromium Playwright. Playwright uses the existing offline and mocked checkout
+  specs with Vite. Two HTTP suites exercise the packaged frontend and API,
+  once with PostgreSQL and Redis and once with both unavailable.
+* A unit report and preview gate retain the results of independent branches.
+  A failing check blocks the local preview and marks smoke testing skipped.
+  Otherwise the guest starts the packages and checks dependency health. The
+  next guest restores those packages, creates a temporary certificate and
+  runs the repository's HTTPS uptime probe against loopback.
+* The host scans both lockfiles offline with Trivy, including development
+  dependencies. Two guests validate the lockfile digests and flag critical
+  findings with fixes. This sample policy applies at the final release gate,
+  so security findings still allow an isolated preview. Review findings
+  before changing dependencies. This is a lockfile scan only.
+
+## Exercise the cache
+
+Run twice with the same worker and inputs. Expect 24 guest starts with an empty
+result cache, then 17. The two dependency checks, two builds, migration and two
+packages can be reused. All tests, scans, gates and preview work run fresh.
+Change a visible CSS rule in a disposable copy and expect only the storefront
+build and web package to miss among those seven. A change that produces identical
+bundle bytes can still reuse the package. The two-slot limit and image-wide
+invalidation after a toolchain change come from the trial scheduler.
+
+Set `SCRYR_JOB_CACHE` to a new private directory for a cold trial. To select a
+different prepared archive set both `SCRYR_SMOLVM_IMAGE` and
+`SCRYR_SMOLVM_SHA256`. SmolVM uses `~/.scryr/nw-vm` by default. Keep the same
+short private state directory for recovery after an interrupted run.
+
+Run the fast contract tests without launching guests.
+
+```sh
+PYTHONPATH="$SCRYR_TRIAL/manifest/scryr/src" "$SCRYR_TRIAL/manifest/.venv/bin/python" ci/test_pipeline.py
+```

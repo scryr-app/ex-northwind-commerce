@@ -1,0 +1,705 @@
+"""Northwind release rehearsal. All jobs run in disposable, loopback-only guests."""
+
+import hashlib
+import json
+import ssl
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from collections.abc import Generator
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.request import urlopen
+
+from scryr import Diagram, Forge, JUnitCollector, Manifest
+from scryr.jobs import (
+    Cache,
+    DirectoryArtifact,
+    FilePath,
+    JUnitReport,
+    MicroVM,
+    dag,
+    job,
+    output,
+    run,
+    source,
+)
+
+tools = Forge(
+    identifier="northwind-ci",
+    tools={"python": "3.14.6", "node": "26.15.0", "npm:esbuild": "0.25.12"},
+)
+vm = MicroVM(
+    forge=tools,
+    base="debian:bookworm-slim",
+    cpus=2,
+    memory_mib=2048,
+    timeout_seconds=120,
+)
+
+# Build on the trial worker. No checkout, .env, credentials or test code in the image.
+IMAGE = """\
+FROM scryr-smolvm:228
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-15 redis-server chromium fonts-liberation && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir uv==0.12.10 ruff==0.14.10 setuptools wheel
+WORKDIR /opt/api
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --extra dev --no-install-project --python /usr/local/bin/python && uv pip check
+WORKDIR /opt/web
+COPY package.json package-lock.json ./
+RUN npm ci --no-fund --no-audit && npm ls --depth=0
+WORKDIR /
+"""
+
+# Each group becomes a deterministic tar input. Keep tests out of build keys.
+DEPENDENCIES = {
+    "api": ("pyproject.toml", "uv.lock"),
+    "web": ("package.json", "package-lock.json"),
+}
+FILES = ("scripts/check-uptime.py", "api/migrations/001_initial.sql")
+SOURCES = {
+    "web": (
+        "web",
+        [
+            "src/*.ts",
+            "src/*.tsx",
+            "src/*.css",
+            "tsconfig.json",
+            "index.html",
+            "vite.config.ts",
+        ],
+    ),
+    "vitest": ("web", ["tests/*.ts", "tests/*.tsx"]),
+    "browser": ("web", ["e2e/*.ts", "playwright.config.ts"]),
+    "api": ("api", ["src/northwind_api/*.py"]),
+    "unit": (".", ["api/tests/*.py", "scripts/check-uptime.py"]),
+    "http": (".", ["tests/integration/*.py"]),
+}
+
+PYTHON = "/opt/api/.venv/bin/python"
+BASE_URL = "http://127.0.0.1:10000"
+
+
+class WebDependencies(DirectoryArtifact):
+    """Verified npm input pair for the immutable guest installation."""
+
+
+class ApiDependencies(DirectoryArtifact):
+    """Verified uv input pair for the immutable guest installation."""
+
+
+class Storefront(DirectoryArtifact):
+    """Compiled static assets."""
+
+
+class Wheel(DirectoryArtifact):
+    """Built API distribution."""
+
+
+class Migration(DirectoryArtifact):
+    """Migration validated against a fresh PostgreSQL database."""
+
+
+class Preview(DirectoryArtifact):
+    """Validated release bytes or a blocked deployment receipt."""
+
+
+class WebPackage(DirectoryArtifact):
+    """Deployable storefront archive."""
+
+
+class ApiPackage(DirectoryArtifact):
+    """Deployable API and schema archive."""
+
+
+def unpack(bundle: FilePath, target: Path) -> None:
+    run(["tar", "-xf", str(bundle), "-C", str(target)])
+
+
+def verify_inputs(project: Path, manifest: FilePath, lock: FilePath) -> Path:
+    result = output.directory("verified")
+    for item in (manifest, lock):
+        if item.read_bytes() != (project / item.name).read_bytes():
+            raise ValueError(f"Rebuild the worker image for {item.name}")
+        (result / item.name).write_bytes(item.read_bytes())
+    return result
+
+
+@job(vm=vm)
+def web_dependencies(package: FilePath, lock: FilePath) -> WebDependencies:
+    verified = verify_inputs(Path("/opt/web"), package, lock)
+    run(["npm", "--prefix", "/opt/web", "ls", "--depth=0"])
+    return WebDependencies(path=verified)
+
+
+@job(vm=vm)
+def api_dependencies(project: FilePath, lock: FilePath) -> ApiDependencies:
+    verified = verify_inputs(Path("/opt/api"), project, lock)
+    run(
+        [
+            "uv",
+            "sync",
+            "--project",
+            "/opt/api",
+            "--locked",
+            "--offline",
+            "--extra",
+            "dev",
+            "--no-install-project",
+            "--check",
+        ]
+    )
+    run(["uv", "pip", "check", "--python", PYTHON])
+    return ApiDependencies(path=verified)
+
+
+def web_workspace(deps: WebDependencies, src: FilePath) -> None:
+    run(["cp", str(deps.path / "package.json"), "/opt/web"])
+    unpack(src, Path("/opt/web"))
+
+
+@job(vm=vm)
+def build_storefront(deps: WebDependencies, src: FilePath) -> Storefront:
+    web_workspace(deps, src)
+    dist = output.directory("dist")
+    run(
+        [
+            "npm",
+            "--prefix",
+            "/opt/web",
+            "exec",
+            "--offline",
+            "--",
+            "vite",
+            "build",
+            "/opt/web",
+            "--outDir",
+            str(dist),
+        ],
+        env={"VITE_API_URL": ""},
+    )
+    return Storefront(path=dist)
+
+
+@job(vm=vm)
+def build_api(deps: ApiDependencies, src: FilePath) -> Wheel:
+    unpack(src, Path("/opt/api"))
+    run(["cp", str(deps.path / "pyproject.toml"), "/opt/api"])
+    wheel = output.directory("wheel")
+    run(
+        [
+            "python",
+            "-m",
+            "pip",
+            "wheel",
+            "--no-index",
+            "--no-deps",
+            "--no-build-isolation",
+            "-w",
+            str(wheel),
+            "/opt/api",
+        ],
+        env={"SOURCE_DATE_EPOCH": "946684800"},
+    )
+    return Wheel(path=wheel)
+
+
+def check(name: str, code: int, message: str = "") -> JUnitReport:
+    path = output.file(f"{name}.xml")
+    suite = ET.Element("testsuite", name=name, tests="1", failures=str(int(bool(code))))
+    case = ET.SubElement(suite, "testcase", name=name, classname="northwind")
+    if code:
+        ET.SubElement(case, "failure", message=message or f"{name} exited {code}")
+    ET.ElementTree(suite).write(path, encoding="utf-8")
+    return JUnitReport(path=path, exit_code=code)
+
+
+@job(vm=vm, cache=Cache.NEVER)
+def typecheck(deps: WebDependencies, src: FilePath, tests: FilePath) -> JUnitReport:
+    web_workspace(deps, src)
+    unpack(tests, Path("/opt/web"))
+    return check(
+        "typescript",
+        run(["/opt/web/node_modules/.bin/tsc", "-p", "/opt/web"], check=False).exit_code,
+    )
+
+
+@job(vm=vm, cache=Cache.NEVER)
+def lint_api(src: FilePath, tests: FilePath) -> JUnitReport:
+    unpack(src, Path("/opt/api"))
+    unpack(tests, Path("/opt"))
+    return check(
+        "ruff",
+        run(
+            ["ruff", "check", "/opt/api/src", "/opt/api/tests", "--select", "E9,F"],
+            check=False,
+        ).exit_code,
+    )
+
+
+@job(vm=vm, cache=Cache.NEVER)
+def storefront_tests(deps: WebDependencies, src: FilePath, tests: FilePath) -> JUnitReport:
+    web_workspace(deps, src)
+    unpack(tests, Path("/opt/web"))
+    xml = output.file("vitest.xml")
+    result = run(
+        [
+            "npm",
+            "--prefix",
+            "/opt/web",
+            "test",
+            "--",
+            "run",
+            "--maxWorkers=2",
+            "--minWorkers=1",
+            "--reporter=junit",
+            f"--outputFile={xml}",
+        ],
+        check=False,
+    )
+    return JUnitReport(path=xml, exit_code=result.exit_code)
+
+
+@job(vm=vm, cache=Cache.NEVER)
+def browser_tests(deps: WebDependencies, src: FilePath, specs: FilePath) -> JUnitReport:
+    web_workspace(deps, src)
+    unpack(specs, Path("/opt/web"))
+    Path("/opt/web/guest.config.ts").write_text(
+        'import base from "./playwright.config";\n'
+        "export default { ...base, use: { ...base.use, "
+        'launchOptions: { executablePath: "/usr/bin/chromium" } } };\n'
+    )
+    result = run(
+        [
+            "npm",
+            "--prefix",
+            "/opt/web",
+            "run",
+            "test:playwright",
+            "--",
+            "--workers=1",
+            "--config=guest.config.ts",
+        ],
+        check=False,
+    )
+    xml = output.file("playwright.xml")
+    xml.write_bytes((Path("/opt/web") / "test-results/playwright/junit.xml").read_bytes())
+    return JUnitReport(path=xml, exit_code=result.exit_code)
+
+
+def extract_wheel(wheel: Path) -> None:
+    run(
+        [
+            "python",
+            "-m",
+            "zipfile",
+            "-e",
+            str(next(wheel.glob("*.whl"))),
+            "/tmp/service",
+        ]
+    )
+
+
+@job(vm=vm, cache=Cache.NEVER)
+def api_tests(wheel: Wheel, tests: FilePath, suite: str) -> JUnitReport:
+    extract_wheel(wheel.path)
+    unpack(tests, Path("/tmp"))
+    xml = output.file("pytest.xml")
+    result = run(
+        [
+            PYTHON,
+            "-m",
+            "pytest",
+            "-q",
+            f"/tmp/api/tests/test_{suite}.py",
+            f"--junitxml={xml}",
+        ],
+        env={"PYTHONPATH": "/tmp/service"},
+        check=False,
+    )
+    return JUnitReport(path=xml, exit_code=result.exit_code)
+
+
+def postgres(sql: Path) -> None:
+    user = ["runuser", "-u", "postgres", "--"]
+    pg = "/usr/lib/postgresql/15/bin/"
+    run([*user, pg + "initdb", "-D", "/tmp/pg", "-A", "trust", "--no-sync"])
+    run(
+        [
+            *user,
+            pg + "pg_ctl",
+            "-D",
+            "/tmp/pg",
+            "-l",
+            "/tmp/pg/log",
+            "-o",
+            "-k /tmp -h 127.0.0.1",
+            "-w",
+            "start",
+        ]
+    )
+    run(
+        [
+            "psql",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            "postgres",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-f",
+            str(sql),
+        ]
+    )
+
+
+@job(vm=vm)
+def migrate_database(sql: FilePath) -> Migration:
+    postgres(sql)
+    run(
+        [
+            "psql",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            "postgres",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-f",
+            str(sql),
+            "-c",
+            "SELECT 1 / (count(*) = 3)::int FROM products; SELECT * FROM orders LIMIT 0",
+        ]
+    )
+    path = output.directory("schema")
+    (path / "schema.sql").write_bytes(sql.read_bytes())
+    return Migration(path=path)
+
+
+def archive(files: Path) -> Path:
+    package = output.directory("package")
+    run(
+        [
+            "tar",
+            "--sort=name",
+            "--mtime=@0",
+            "--owner=0",
+            "--group=0",
+            "-cf",
+            str(package / "release.tar"),
+            "-C",
+            str(files),
+            ".",
+        ]
+    )
+    return package
+
+
+@job(vm=vm)
+def package_web(build: Storefront) -> WebPackage:
+    if not (build.path / "index.html").is_file():
+        raise ValueError("Missing storefront entry point")
+    return WebPackage(path=archive(build.path))
+
+
+@job(vm=vm)
+def package_api(wheel: Wheel, schema: Migration) -> ApiPackage:
+    staging = Path("/tmp/package")
+    staging.mkdir()
+    run(
+        [
+            "cp",
+            str(next(wheel.path.glob("*.whl"))),
+            str(schema.path / "schema.sql"),
+            str(staging),
+        ]
+    )
+    return ApiPackage(path=archive(staging))
+
+
+@contextmanager
+def serve(web: WebPackage, api: ApiPackage, healthy: bool, *, tls: bool = False) -> Generator[None]:
+    static = Path("/tmp/site")
+    app = Path("/tmp/app")
+    static.mkdir()
+    app.mkdir()
+    unpack(web.path / "release.tar", static)
+    unpack(api.path / "release.tar", app)
+    extract_wheel(app)
+    if healthy:
+        postgres(app / "schema.sql")
+        run(
+            [
+                "redis-server",
+                "--bind",
+                "127.0.0.1",
+                "--daemonize",
+                "yes",
+                "--dir",
+                "/tmp",
+            ]
+        )
+        run(["redis-cli", "ping"])
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "PYTHONPATH": "/tmp/service",
+        "STATIC_DIR": str(static),
+        "APP_ENV": "integration",
+        "DATABASE_URL": "postgresql://postgres@127.0.0.1:5432/postgres",
+        "REDIS_URL": "redis://127.0.0.1:6379/0",
+        "STRIPE_SECRET_KEY": "sk_test_stub",
+        "METRICS_TOKEN": "integration-metrics-token",
+    }
+    args: list[str] = []
+    origin = BASE_URL
+    context = None
+    if tls:
+        run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=127.0.0.1",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1",
+                "-keyout",
+                "/tmp/preview.key",
+                "-out",
+                "/tmp/preview.crt",
+            ]
+        )
+        args = ["--ssl-keyfile", "/tmp/preview.key", "--ssl-certfile", "/tmp/preview.crt"]
+        origin = "https://127.0.0.1:10000"
+        context = ssl.create_default_context(cafile="/tmp/preview.crt")
+    proc = subprocess.Popen(
+        [
+            PYTHON,
+            "-m",
+            "uvicorn",
+            "northwind_api.main:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "10000",
+            *args,
+        ],
+        env=env,
+    )
+    try:
+        for _ in range(100):
+            if proc.poll() is not None:
+                raise RuntimeError("API exited before readiness")
+            try:
+                with urlopen(origin + "/health/live", timeout=1, context=context) as response:
+                    if json.load(response) == {"api": "ok"}:
+                        break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            raise TimeoutError("API readiness")
+        yield
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+@job(vm=vm, cache=Cache.NEVER)
+def integration(web: WebPackage, api: ApiPackage, tests: FilePath, state: str) -> JUnitReport:
+    unpack(tests, Path("/tmp"))
+    xml = output.file("integration.xml")
+    with serve(web, api, state == "healthy"):
+        result = run(
+            [
+                PYTHON,
+                "-m",
+                "pytest",
+                "-q",
+                "/tmp/tests/integration",
+                "--dependency-state",
+                state,
+                f"--junitxml={xml}",
+            ],
+            check=False,
+        )
+    return JUnitReport(path=xml, exit_code=result.exit_code)
+
+
+@job(vm=vm, cache=Cache.NEVER)
+def vulnerability_policy(lock: FilePath, scan: FilePath, component: str) -> JUnitReport:
+    evidence = json.loads(scan.read_bytes())
+    if evidence["lock_sha256"] != hashlib.sha256(lock.read_bytes()).hexdigest():
+        raise ValueError("Scan does not match lockfile")
+    findings = evidence["findings"]
+    critical = sorted(
+        {
+            v["VulnerabilityID"]
+            for v in findings
+            if v["Severity"] == "CRITICAL" and v.get("FixedVersion")
+        }
+    )
+    print(component, len(findings), "Trivy findings", flush=True)
+    return check(f"{component}-fixable-critical", int(bool(critical)), ", ".join(critical))
+
+
+def merge(reports: dict[str, JUnitReport]) -> JUnitReport:
+    root = ET.Element("testsuites")
+    failed = False
+    for name, report in reports.items():
+        cases = list(ET.parse(report.path).iter("testcase"))
+        if not cases:
+            raise ValueError(f"No cases for {name}")
+        suite = ET.SubElement(root, "testsuite", name=name, tests=str(len(cases)))
+        for case in cases:
+            case.set("classname", name + "." + case.get("classname", ""))
+            suite.append(case)
+        for tag, attr in (
+            ("failure", "failures"),
+            ("error", "errors"),
+            ("skipped", "skipped"),
+        ):
+            suite.set(attr, str(len(suite.findall(f"testcase/{tag}"))))
+        failed |= bool(report.exit_code)
+    path = output.file("merged.xml")
+    ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+    return JUnitReport(path=path, exit_code=int(failed))
+
+
+@job(vm=vm, cache=Cache.NEVER)
+def unit_results(
+    domain: JUnitReport,
+    routes: JUnitReport,
+    telemetry: JUnitReport,
+    uptime: JUnitReport,
+    web: JUnitReport,
+) -> JUnitReport:
+    return merge(
+        {
+            "domain": domain,
+            "routes": routes,
+            "telemetry": telemetry,
+            "uptime": uptime,
+            "vitest": web,
+        }
+    )
+
+
+@job(vm=vm, cache=Cache.NEVER)
+def preview_gate(
+    unit: JUnitReport,
+    browser: JUnitReport,
+    healthy: JUnitReport,
+    outage: JUnitReport,
+    types: JUnitReport,
+    lint: JUnitReport,
+) -> JUnitReport:
+    return merge(
+        {
+            "unit": unit,
+            "browser": browser,
+            "healthy": healthy,
+            "outage": outage,
+            "types": types,
+            "lint": lint,
+        }
+    )
+
+
+@job(vm=vm, cache=Cache.NEVER)
+def deploy_preview(web: WebPackage, api: ApiPackage, gate: JUnitReport) -> Preview:
+    release = output.directory("release")
+    if not gate.exit_code:
+        for name, package in (("web", web), ("api", api)):
+            run(["cp", str(package.path / "release.tar"), str(release / f"{name}.tar")])
+        with serve(web, api, True), urlopen(BASE_URL + "/health", timeout=5) as response:
+            if json.load(response) != {
+                "api": "ok",
+                "postgres": "ok",
+                "redis": "ok",
+            }:
+                raise RuntimeError("Deployment failed dependency readiness")
+    (release / "state").write_text("blocked" if gate.exit_code else "ready")
+    return Preview(path=release)
+
+
+@job(vm=vm, cache=Cache.NEVER)
+def smoke_test(preview: Preview, gate: JUnitReport, probe: FilePath) -> JUnitReport:
+    # Guests are independent. Rehydrate the exact deployment in the smoke guest.
+    path = output.file("release.xml")
+    tree = ET.parse(gate.path)
+    suite = ET.SubElement(tree.getroot(), "testsuite", name="release", tests="1")
+    case = ET.SubElement(
+        suite,
+        "testcase",
+        name="deployed storefront, liveness and catalog",
+        classname="smoke",
+    )
+    status = gate.exit_code
+    if status:
+        ET.SubElement(case, "skipped", message="Release gate failed")
+    else:
+        for name in ("api", "web"):
+            folder = Path("/tmp") / name
+            folder.mkdir()
+            run(["cp", str(preview.path / f"{name}.tar"), str(folder / "release.tar")])
+        with serve(
+            WebPackage(path=Path("/tmp/web")), ApiPackage(path=Path("/tmp/api")), True, tls=True
+        ):
+            status = run(
+                [PYTHON, str(probe)],
+                env={"UPTIME_URL": "https://127.0.0.1:10000", "SSL_CERT_FILE": "/tmp/preview.crt"},
+                check=False,
+            ).exit_code
+        if status:
+            ET.SubElement(case, "failure", message="Uptime probe failed")
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+    return JUnitReport(path=path, exit_code=status)
+
+
+@job(vm=vm, cache=Cache.NEVER)
+def release_gate(smoke: JUnitReport, web_scan: JUnitReport, api_scan: JUnitReport) -> JUnitReport:
+    return merge({"preview": smoke, "web-scan": web_scan, "api-scan": api_scan})
+
+
+@dag
+def release_pipeline() -> JUnitReport:
+    npm = web_dependencies(source("inputs/package.json"), source("inputs/package-lock.json"))
+    python = api_dependencies(source("inputs/pyproject.toml"), source("inputs/uv.lock"))
+    site = build_storefront(npm, source("inputs/web.tar"))
+    wheel = build_api(python, source("inputs/api.tar"))
+    types = typecheck(npm, source("inputs/web.tar"), source("inputs/vitest.tar"))
+    lint = lint_api(source("inputs/api.tar"), source("inputs/unit.tar"))
+    vitest = storefront_tests(npm, source("inputs/web.tar"), source("inputs/vitest.tar"))
+    browser = browser_tests(npm, source("inputs/web.tar"), source("inputs/browser.tar"))
+    domain = api_tests(wheel, source("inputs/unit.tar"), "domain")
+    routes = api_tests(wheel, source("inputs/unit.tar"), "api")
+    telemetry = api_tests(wheel, source("inputs/unit.tar"), "observability")
+    uptime = api_tests(wheel, source("inputs/unit.tar"), "uptime")
+    schema = migrate_database(source("inputs/001_initial.sql"))
+    web = package_web(site)
+    api = package_api(wheel, schema)
+    healthy = integration(web, api, source("inputs/http.tar"), "healthy")
+    outage = integration(web, api, source("inputs/http.tar"), "unavailable")
+    web_scan = vulnerability_policy(
+        source("inputs/package-lock.json"), source("inputs/web.json"), "web"
+    )
+    api_scan = vulnerability_policy(source("inputs/uv.lock"), source("inputs/api.json"), "api")
+    unit = unit_results(domain, routes, telemetry, uptime, vitest)
+    gate = preview_gate(unit, browser, healthy, outage, types, lint)
+    preview = deploy_preview(web, api, gate)
+    smoke = smoke_test(preview, gate, source("inputs/check-uptime.py"))
+    return release_gate(smoke, web_scan, api_scan)
+
+
+release = Manifest(
+    identifier="northwind-release",
+    title="Northwind release",
+    forges=[tools],
+    collectors=[JUnitCollector(identifier="northwind-ci", job=release_pipeline)],
+)
+diagram = Diagram(title="Northwind CI", manifests=[release])
