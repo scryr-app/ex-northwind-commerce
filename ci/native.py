@@ -168,24 +168,22 @@ def serve(healthy: bool, tls: bool = False) -> Generator[None]:
     context = None
     if tls:
         run(
-            [
-                "openssl",
-                "req",
-                "-x509",
-                "-newkey",
-                "rsa:2048",
-                "-nodes",
-                "-days",
-                "1",
-                "-subj",
-                "/CN=127.0.0.1",
-                "-addext",
-                "subjectAltName=IP:127.0.0.1",
-                "-keyout",
-                "/tmp/preview.key",
-                "-out",
-                "/tmp/preview.crt",
-            ]
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=127.0.0.1",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-keyout",
+            "/tmp/preview.key",
+            "-out",
+            "/tmp/preview.crt",
         )
         args = [
             "--ssl-keyfile",

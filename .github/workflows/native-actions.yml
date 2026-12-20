@@ -41,8 +41,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          pattern: 'web_dependencies-1'
-          path: upstream
+          name: web_dependencies-1
+          path: upstream/web_dependencies-1
       - uses: ./.github/actions/northwind
         with:
           cache-inputs: ${{ hashFiles('upstream/**', 'web/src/**', 'web/tsconfig.json', 'web/index.html', 'web/vite.config.ts') }}
@@ -57,8 +57,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          pattern: 'api_dependencies-1'
-          path: upstream
+          name: api_dependencies-1
+          path: upstream/api_dependencies-1
       - uses: ./.github/actions/northwind
         with:
           cache-inputs: ${{ hashFiles('upstream/**', 'api/src/northwind_api/*.py') }}
@@ -73,8 +73,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          pattern: 'web_dependencies-1'
-          path: upstream
+          name: web_dependencies-1
+          path: upstream/web_dependencies-1
       - uses: ./.github/actions/northwind
 
   lint_api-1:
@@ -96,8 +96,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          pattern: 'web_dependencies-1'
-          path: upstream
+          name: web_dependencies-1
+          path: upstream/web_dependencies-1
       - uses: ./.github/actions/northwind
 
   browser_tests-1:
@@ -110,8 +110,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          pattern: 'web_dependencies-1'
-          path: upstream
+          name: web_dependencies-1
+          path: upstream/web_dependencies-1
       - uses: ./.github/actions/northwind
 
   api_tests-1:
@@ -124,8 +124,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          pattern: 'build_api-1'
-          path: upstream
+          name: build_api-1
+          path: upstream/build_api-1
       - uses: ./.github/actions/northwind
         with:
           parameter: domain
@@ -140,8 +140,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          pattern: 'build_api-1'
-          path: upstream
+          name: build_api-1
+          path: upstream/build_api-1
       - uses: ./.github/actions/northwind
         with:
           parameter: api
@@ -156,8 +156,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          pattern: 'build_api-1'
-          path: upstream
+          name: build_api-1
+          path: upstream/build_api-1
       - uses: ./.github/actions/northwind
         with:
           parameter: observability
@@ -172,8 +172,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          pattern: 'build_api-1'
-          path: upstream
+          name: build_api-1
+          path: upstream/build_api-1
       - uses: ./.github/actions/northwind
         with:
           parameter: uptime
@@ -199,8 +199,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
-          pattern: 'build_storefront-1'
-          path: upstream
+          name: build_storefront-1
+          path: upstream/build_storefront-1
       - uses: ./.github/actions/northwind
         with:
           cache-inputs: ${{ hashFiles('upstream/**') }}
