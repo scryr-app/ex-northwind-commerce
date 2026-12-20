@@ -249,7 +249,7 @@ def execute(job: str, parameter: str) -> int:
         for dependency in (UPSTREAM / "api_dependencies-1").iterdir():
             shutil.copy(dependency, "api")
         os.environ["SOURCE_DATE_EPOCH"] = "946684800"
-        run("python", "-m", "pip", "wheel", "--no-deps", "-w", OUTPUT, "api")
+        run("python", "-m", "pip", "wheel", "--no-deps", "-w", OUTPUT, "./api")
     elif job in {"build_storefront", "typecheck", "storefront_tests", "browser_tests"}:
         run("tar", "-xf", UPSTREAM / "web_dependencies-1/deps.tar", cwd="web")
         if job == "build_storefront":
