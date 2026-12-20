@@ -73,8 +73,9 @@ def build_image(recipe: str, dependencies: dict[str, tuple[str, str]]) -> None:
             for name in files:
                 shutil.copyfile(ROOT / component / name, context / name)
         tag = "northwind-scryr:ci"
+        architecture = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "amd64"}[platform.machine()]
         subprocess.run(
-            ["docker", "build", "--platform", "linux/amd64" if platform.machine() == "x86_64" else "linux/arm64", "-t", tag, context], check=True
+            ["docker", "build", "--platform", f"linux/{architecture}", "-t", tag, context], check=True
         )
         image = stage / "northwind.tar"
         subprocess.run(["docker", "save", "-o", image, tag], check=True)
