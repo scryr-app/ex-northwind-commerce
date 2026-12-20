@@ -1,0 +1,55 @@
+name: Northwind job
+description: Run one native CI job and publish its outputs for dependent jobs
+inputs:
+  parameter:
+    description: Suite, dependency state or scanner target
+    default: ''
+  cache-inputs:
+    description: Digest of the declared inputs for a reusable job
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Restore job output
+      if: inputs.cache-inputs != ''
+      id: reuse
+      uses: actions/cache@v4
+      with:
+        path: result
+        key: northwind-native-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('ci/native.py', '.github/actions/northwind/action.yml') }}-${{ inputs.cache-inputs }}
+    - uses: actions/setup-python@v6
+      if: steps.reuse.outputs.cache-hit != 'true'
+      with:
+        python-version: '3.14.6'
+    - uses: actions/setup-node@v4
+      if: steps.reuse.outputs.cache-hit != 'true' && contains('web_dependencies-1 build_storefront-1 browser_tests-1 typecheck-1 storefront_tests-1', github.job)
+      with:
+        node-version: '26.15.0'
+    - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567
+      if: startsWith(github.job, 'vulnerability_policy-')
+      with:
+        version: v0.76.2
+    - name: Run job
+      if: steps.reuse.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        JOB_ID: ${{ github.job }}
+        PARAMETER: ${{ inputs.parameter }}
+      run: python ci/native.py "$JOB_ID" "$PARAMETER"
+    - name: Record cache decision
+      shell: bash
+      env:
+        JOB_ID: ${{ github.job }}
+        CACHE_STATE: ${{ steps.reuse.outputs.cache-hit == 'true' && 'hit' || inputs.cache-inputs != '' && 'miss' || 'never' }}
+      run: echo "$JOB_ID cache=$CACHE_STATE" | tee -a "$GITHUB_STEP_SUMMARY"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ github.job }}
+        path: result/
+        retention-days: 3
+        if-no-files-found: error
+        overwrite: true
+    - name: Enforce release gate
+      if: github.job == 'release_gate-1'
+      shell: bash
+      run: test "$(cat result/status)" = 0
