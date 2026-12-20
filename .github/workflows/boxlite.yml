@@ -1,0 +1,98 @@
+name: Northwind BoxLite benchmark
+
+on:
+  push:
+    branches: [boxlite]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SCRYR_REF: fa53748535bd1096e051987257c600906f1518bb
+      SCRYR_TRIAL: ${{ github.workspace }}/scryr-trial
+      SCRYR_CLI: ${{ github.workspace }}/scryr-trial/crystal/target/release/scryr
+      PYTHONPATH: ${{ github.workspace }}/scryr-trial/manifest/scryr/src
+      SCRYR_BOXLITE_STATE: /tmp/nw-box
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify guest virtualization
+        run: |
+          test -c /dev/kvm || { echo "::error::Runner has no KVM device"; exit 1; }
+          sudo chown "$(id -un)" /dev/kvm
+          python3 - <<'PY'
+          import fcntl, os
+          with open("/dev/kvm", "r+b", buffering=0) as kvm:
+              os.close(fcntl.ioctl(kvm, 0xAE01, 0))  # KVM_CREATE_VM
+          PY
+      - uses: actions/checkout@v6
+        with:
+          repository: scryr-app/scryr-dev
+          ref: ${{ env.SCRYR_REF }}
+          path: scryr-trial
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Check the 24-job plan
+        run: |
+          python -m pip install 'pydantic>=2.12.3,<3'
+          python ci/test_pipeline.py
+      - uses: actions/cache/restore@v5
+        id: cli
+        with:
+          path: ${{ env.SCRYR_CLI }}
+          key: scryr-linux-amd64-release-boxlite-${{ env.SCRYR_REF }}
+      - name: Build the optimized Scryr CLI
+        if: steps.cli.outputs.cache-hit != 'true'
+        working-directory: scryr-trial
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libseccomp-dev
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 build --locked --release --manifest-path crystal/Cargo.toml \
+            -p crystal-cli --features boxlite-bakeoff --bin scryr
+      - uses: actions/cache/save@v5
+        if: steps.cli.outputs.cache-hit != 'true'
+        with:
+          path: ${{ env.SCRYR_CLI }}
+          key: ${{ steps.cli.outputs.cache-primary-key }}
+      - uses: docker/setup-docker-action@v4
+        with:
+          daemon-config: |
+            {"features":{"containerd-snapshotter":true}}
+      - name: Build the Linux x86-64 worker and Northwind image
+        run: |
+          docker build -t scryr-smolvm:228 -f ci/worker.Dockerfile "$SCRYR_TRIAL"
+          python ci/run.py --build-image
+          tar -tf .scryr/northwind-ci/northwind.tar index.json oci-layout
+      - name: Prepare the offline scan database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.76.2 -R aquasecurity/trivy \
+            -p trivy_0.76.2_Linux-64bit.tar.gz -p trivy_0.76.2_checksums.txt
+          grep ' trivy_0.76.2_Linux-64bit.tar.gz$' trivy_0.76.2_checksums.txt | sha256sum -c -
+          tar -xzf trivy_0.76.2_Linux-64bit.tar.gz trivy
+          sudo install -m 755 trivy /usr/local/bin/trivy
+          trivy image --download-db-only
+      - name: Preload guests, run cold and warm, and record cache decisions
+        run: |
+          mkdir -m 700 "$SCRYR_BOXLITE_STATE"
+          python ci/benchmark.py
+      - name: Preserve benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: northwind-boxlite
+          path: |
+            benchmark/*.json
+            benchmark/*.log
+          if-no-files-found: warn
+          retention-days: 14
