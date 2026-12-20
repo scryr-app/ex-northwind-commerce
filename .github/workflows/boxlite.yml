@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      SCRYR_REF: fa53748535bd1096e051987257c600906f1518bb
+      SCRYR_REF: 54095355388bf281e5195446e5be52c457181d25
       SCRYR_TRIAL: ${{ github.workspace }}/scryr-trial
       SCRYR_CLI: ${{ github.workspace }}/scryr-trial/crystal/target/release/scryr
       PYTHONPATH: ${{ github.workspace }}/scryr-trial/manifest/scryr/src
