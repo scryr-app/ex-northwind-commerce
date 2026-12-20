@@ -107,18 +107,18 @@ def main() -> int:
         return 0
 
     env = os.environ.copy()
-    if "SCRYR_SMOLVM_IMAGE" not in env:
+    if "SCRYR_BOXLITE_IMAGE" not in env:
         if not (STATE / "sha256").exists():
             parser.error("Build the worker with --build-image first")
-        env["SCRYR_SMOLVM_IMAGE"] = str(STATE / "northwind.tar")
-        env["SCRYR_SMOLVM_SHA256"] = (STATE / "sha256").read_text().strip()
-    if not env.get("SCRYR_SMOLVM_SHA256"):
-        parser.error("Supply SCRYR_SMOLVM_SHA256 for an external archive")
-    if not env.get("SCRYR_SMOLVM_STATE"):
-        # Short path for the runtime's Unix sockets. Reuse it for interrupted VM recovery.
-        private = Path.home() / ".scryr" / "nw-vm"
+        env["SCRYR_BOXLITE_IMAGE"] = str(STATE / "northwind.tar")
+        env["SCRYR_BOXLITE_SHA256"] = (STATE / "sha256").read_text().strip()
+    if not env.get("SCRYR_BOXLITE_SHA256"):
+        parser.error("Supply SCRYR_BOXLITE_SHA256 for an external archive")
+    if not env.get("SCRYR_BOXLITE_STATE"):
+        # Keep the SDK's runtime and imported layers separate from other local boxes.
+        private = Path.home() / ".scryr" / "nw-box"
         private.mkdir(mode=0o700, parents=True, exist_ok=True)
-        env["SCRYR_SMOLVM_STATE"] = str(private)
+        env["SCRYR_BOXLITE_STATE"] = str(private)
     env.setdefault("SCRYR_JOB_CACHE", str(STATE / "cache"))
     with tempfile.TemporaryDirectory() as folder:
         stage = Path(folder).resolve()
@@ -142,7 +142,7 @@ def main() -> int:
                 "collect",
                 plan["collector"],
                 "--runtime",
-                "smolvm",
+                "boxlite",
                 "--dry-run",
                 "--json",
                 "--git-commit-sha",

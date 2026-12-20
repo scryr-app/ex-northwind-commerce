@@ -211,7 +211,6 @@ run = '''
 set -euo pipefail
 trial="${SCRYR_TRIAL:?Set SCRYR_TRIAL to the Scryr jobs worktree. See ci/README.md}"
 export PYTHONPATH="$trial/manifest/scryr/src"
-export SCRYR_CLI="${SCRYR_CLI:-$trial/crystal/target/release/scryr}"
-export PATH="$trial/.cache/trial/smolvm-1.42.0-darwin-arm64:$PATH"
+export SCRYR_CLI="${SCRYR_CLI:-$trial/.cache/boxlite/scryr}"
 exec "$trial/manifest/.venv/bin/python" ci/run.py "$@"
 '''

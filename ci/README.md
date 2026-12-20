@@ -7,20 +7,34 @@ Northwind diagram and GitHub workflows remain independent.
 
 ## Run on Apple Silicon
 
-Use the Scryr SmolVM trial checkout with its Python 3.14 manifest environment,
-release CLI, SmolVM 1.42.0 and local Docker image `scryr-smolvm:228`. See
-`trials/smolvm/README.md` in that checkout for the base worker setup. The
+Use the Scryr BoxLite trial checkout with its Python 3.14 manifest environment,
+CLI built with the BoxLite 0.17.1 SDK and the same Linux ARM64 worker as the
+SmolVM trial. The shared worker base is tagged `scryr-smolvm:228`. Its name
+identifies the build source. Every job here runs in BoxLite. The
 released Scryr CLI does not have this experimental job interface.
 
 Run from the Northwind repository root. Set the absolute trial path for your machine.
 
 ```sh
-export SCRYR_TRIAL="$HOME/Github/scryr-dev/.cache/issue-228-smolvm"
+export SCRYR_TRIAL="$HOME/Github/scryr-dev/.cache/issue-229-boxlite-bakeoff"
+(
+  cd "$SCRYR_TRIAL" || exit 1
+  export PATH="$PWD/.cache/boxlite/protoc/bin:$PATH"
+  mise run internal:dependencies:manifest &&
+  mise run internal:embed:manifest &&
+  mise exec -- cargo build --locked --manifest-path crystal/Cargo.toml -p crystal-cli --features boxlite-bakeoff --bin scryr &&
+  mkdir -p .cache/boxlite && cp crystal/target/debug/scryr .cache/boxlite/scryr
+)
 mise run ci:microvm -- --plan
 mise run ci:microvm -- --build-image
 mise exec github:aquasecurity/trivy@0.76.2 -- trivy image --download-db-only
 mise run ci:microvm > .scryr/northwind-ci/report.json
 ```
+
+The SDK build requires protoc. See `bakeoffs/boxlite/README.md` in the Scryr
+worktree for the tool version. For an exact comparison, skip the image build
+and copy `northwind.tar` and `sha256` from the other worktree into
+`.scryr/northwind-ci/`. This keeps the DAG, Python worker and layer digests identical.
 
 The image build needs Docker and network access. Repeat it after changing either
 dependency manifest, lockfile or worker recipe. A matching archive already under
@@ -67,9 +81,11 @@ bundle bytes can still reuse the package. The two-slot limit and image-wide
 invalidation after a toolchain change come from the trial scheduler.
 
 Set `SCRYR_JOB_CACHE` to a new private directory for a cold trial. To select a
-different prepared archive set both `SCRYR_SMOLVM_IMAGE` and
-`SCRYR_SMOLVM_SHA256`. SmolVM uses `~/.scryr/nw-vm` by default. Keep the same
-short private state directory for recovery after an interrupted run.
+different prepared archive set both `SCRYR_BOXLITE_IMAGE` and
+`SCRYR_BOXLITE_SHA256`. BoxLite uses `~/.scryr/nw-box` by default. Use a dedicated
+`SCRYR_BOXLITE_STATE` directory for concurrent independent trials. Each
+SDK runtime takes an exclusive lock. Initial image preparation can take
+substantially longer than a cached boot.
 
 Run the fast contract tests without launching guests.
 
