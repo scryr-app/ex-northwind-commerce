@@ -37,6 +37,21 @@ jobs:
           ref: ${{ env.SCRYR_REF }}
           path: scryr-trial
           persist-credentials: false
+      - name: Verify BoxLite can start its sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          if ! bwrap --unshare-user --ro-bind / / -- /usr/bin/true; then
+            # Ubuntu 24.04 may require an explicit user namespace grant for bwrap.
+            sudo apparmor_parser -r <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+            bwrap --unshare-user --ro-bind / / -- /usr/bin/true
+          fi
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
@@ -53,7 +68,6 @@ jobs:
         if: steps.cli.outputs.cache-hit != 'true'
         working-directory: scryr-trial
         run: |
-          sudo apt-get update
           sudo apt-get install -y protobuf-compiler libseccomp-dev
           rustup toolchain install 1.100.1 --profile minimal
           cargo +1.100.1 build --locked --release --manifest-path crystal/Cargo.toml \
