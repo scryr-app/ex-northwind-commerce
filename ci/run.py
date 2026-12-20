@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import tarfile
@@ -73,7 +74,7 @@ def build_image(recipe: str, dependencies: dict[str, tuple[str, str]]) -> None:
                 shutil.copyfile(ROOT / component / name, context / name)
         tag = "northwind-scryr:ci"
         subprocess.run(
-            ["docker", "build", "--platform", "linux/arm64", "-t", tag, context], check=True
+            ["docker", "build", "--platform", "linux/amd64" if platform.machine() == "x86_64" else "linux/arm64", "-t", tag, context], check=True
         )
         image = stage / "northwind.tar"
         subprocess.run(["docker", "save", "-o", image, tag], check=True)
